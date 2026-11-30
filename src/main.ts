@@ -8,7 +8,7 @@ import { bayPaints, type BayPaint } from './bays';
 import type { View3D } from './view3d';
 import { Hud, fmt, carLabel, escHtml, type SpecView } from './hud';
 import { Spectator, shouldSpectate } from './spectate';
-import { Sfx, bindPageAudio } from './audio';
+import { NET_STALL_MS, Sfx, bindPageAudio } from './audio';
 import { createSoundToggle } from './soundPref';
 import { t } from './i18n';
 import * as R from './records';
@@ -1204,6 +1204,8 @@ function frame(now: number): void {
   }
   let poses: Pose[];
   let alpha = 1;
+  // #177: a race whose link is down or whose snapshots have stalled falls silent until they flow again (true offline)
+  sfx.setNet(!(net && netRaceId) || (net.conn === 'connected' && netBuf.age(performance.now()) < NET_STALL_MS));
   if (net && netRaceId) {
     // online: never simulated here. This browser's pedals go to the server (sendHeld); cars are drawn from buffered snapshots
     sendHeld();

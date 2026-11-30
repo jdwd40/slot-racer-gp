@@ -123,6 +123,9 @@ export class SnapBuffer {
 
   reset(): void { this.q = []; this.offset = null; this.lastAt = 0; }
 
+  /** How long ago (ms, local time `now`) the newest snapshot arrived: Infinity before the first (#177, motors fade on a stall). */
+  age(now: number): number { return this.lastAt ? now - this.lastAt : Infinity; }
+
   /** Add a snapshot received at local time `at`. Returns false (and keeps nothing) for one that is not newer than the last. */
   push(tick: number, at: number, snap: RaceSnapshot): boolean {
     this.stats.received++;
