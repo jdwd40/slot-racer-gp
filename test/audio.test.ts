@@ -180,3 +180,79 @@ describe('Sfx muted (#174): silent from creation, suspended while muted, unmutin
     expect(made).toHaveBeenCalledTimes(1);
   });
 });
+
+describe('Sfx online link (#177): a dropped or stalled link silences the loops until news flows again', () => {
+  it('setNet(false) fades every loop to 0 and holds it while live; setNet(true) brings the crowd back and the motors follow', () => {
+    const s = new Sfx();
+    s.init();
+    s.setLive(true);
+    drive(s);
+    expect(loops(s).every((g) => g > 0)).toBe(true);
+    s.setNet(false);
+    expect(loops(s)).toEqual([0, 0, 0, 0, 0, 0, 0]);
+    expect(s.levels()).toMatchObject({ live: true, net: false });
+    drive(s); // the frame loop keeps driving the last pitch: still silent
+    expect(loops(s)).toEqual([0, 0, 0, 0, 0, 0, 0]);
+    s.setNet(true);
+    expect(s.levels()!.crowd).toBeCloseTo(0.06);
+    drive(s);
+    expect(loops(s).every((g) => g > 0)).toBe(true);
+  });
+
+  it('a race going live while the link is down stays silent; leaving the race while down and coming back restores nothing early', () => {
+    const s = new Sfx();
+    s.init();
+    s.setNet(false);
+    s.setLive(true);
+    drive(s);
+    expect(loops(s).every((g) => g === 0)).toBe(true);
+    s.setLive(false);
+    s.setNet(true);
+    drive(s);
+    expect(loops(s).every((g) => g === 0)).toBe(true);
+    s.setLive(true);
+    drive(s);
+    expect(loops(s).every((g) => g > 0)).toBe(true);
+  });
+});
+
+describe('Sfx pending resume (#177): settling after the page went away leaves the context suspended', () => {
+  /** a context whose resume() settles only when told to, as a real one can after a tap */
+  const deferResume = (): (() => Promise<void>) => {
+    const c = ctx();
+    let done: (() => void) | null = null;
+    c.resume = (): Promise<void> => { c.resumes++; return new Promise((r) => { done = () => { c.state = 'running'; r(); }; }); };
+    return async () => { done?.(); await Promise.resolve(); await Promise.resolve(); };
+  };
+
+  it('Resume tapped, the app switched before resume() settles: suspended once it does', async () => {
+    const s = new Sfx();
+    s.init();
+    s.background(true);
+    s.background(false); // not live: stays suspended
+    const settle = deferResume();
+    s.setLive(true); // Resume: resume() pending, state still 'suspended'
+    expect(ctx().state).toBe('suspended');
+    const before = ctx().suspends;
+    s.background(true); // hidden while pending: suspend is asked even though the state is not 'running'
+    expect(ctx().suspends).toBe(before + 1);
+    await settle();
+    expect(ctx().state).toBe('suspended');
+  });
+
+  it('a resume that settles while still visible keeps running; muting while it is pending suspends once it settles', async () => {
+    const s = new Sfx();
+    s.init();
+    s.background(true);
+    let settle = deferResume();
+    s.background(false); s.setLive(true);
+    await settle();
+    expect(ctx().state).toBe('running');
+    s.background(true);
+    settle = deferResume();
+    s.background(false); // back on a live race: resume pending
+    s.setMuted(true);
+    await settle();
+    expect(ctx().state).toBe('suspended');
+  });
+});

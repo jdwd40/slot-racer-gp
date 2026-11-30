@@ -556,13 +556,16 @@ async function connection(run, c) {
   // rolling into the stall: the measurements above end at a standstill, and a car still for 3 s is recovered to its bay (#69)
   await driveFor(a, 1500);
   P.stallUntil = Date.now() + 1500;
-  await sleep(2500);
+  // #177: a stalled stream (no snapshot for ~0.5 s) silences the looping voices while the link is still open
+  const stallQuiet = await waitFor(a.page, () => { const l = window.__game.sound; return !!l && !l.net && [...l.motors, l.squeal, l.refuel, l.crowd].every((g) => g < 1e-3); }, undefined, 1500).then(() => true, () => false);
+  await sleep(Math.max(0, P.stallUntil - Date.now()) + 1000);
   const st = await read(a.page, () => ({ buf: { ...window.__game.net.buf }, laps: window.__game.race.car(window.__game.localId).lapsDone, conn: window.__game.net.conn }));
   const stall = { serverAdvancedS: +(room.race.raceTime - rt0).toFixed(2), maxGapMs: st.buf.maxGapMs, reanchors: st.buf.reanchors - evBefore, lapsBefore: laps0, lapsAfter: st.laps, conn: st.conn };
   run.evidence.stall = stall;
   // the page notes an arrival when its main thread gets to the message: at SwiftShader's 2-3 fps that is up to one frame late
   // on either side of the stall, so the gap it sees is the 1.5 s stall within one frame (100 ms at a usable frame rate)
   stall.frameMs = Math.round(1000 / Math.max(1, m1.fps));
+  c.ok('1.5 s stall: the looping audio fades to 0 while no snapshots arrive, and the link flag is back once they flow (#177)', stallQuiet && (await read(a.page, () => window.__game.sound?.net)) === true, { stallQuiet, sound: await read(a.page, () => window.__game.sound) });
   c.ok('1.5 s stall: the shared race keeps running on the server, the client holds then re-anchors, no lap replayed', stall.serverAdvancedS > 2 && stall.maxGapMs >= 1500 - Math.max(100, stall.frameMs) && stall.conn === 'connected' && st.laps >= laps0 && st.laps <= laps0 + 1, stall);
   // the stalled link let the car stand (its held pedals time out on the server): drive on first, so the standstill before
   // reverse engages starts a fresh stopped-on-track count (#69, 3 s) instead of adding to the one the stall began
@@ -616,16 +619,35 @@ async function connection(run, c) {
   await a.page.keyboard.down('KeyW');
   await waitFor(a.page, () => window.__game.race.car(window.__game.localId).throttle > 0.3, undefined, 3000);
   const lapsA = A.lapsDone;
-  await read(a.page, () => window.__game.netDrop());
+  // #177: motors sounding before the drop; an in-page watcher notes when every looping voice is silent after it
+  const sndBefore = await waitFor(a.page, () => { const l = window.__game.sound; return !!l && l.state === 'running' && l.net && l.motors.some((g) => g > 0.01) && l; }, undefined, 5000).then((h) => h.jsonValue(), () => read(a.page, () => window.__game.sound));
+  await read(a.page, () => {
+    const w = (window.__sndDrop = { t0: performance.now(), quietMs: -1, conn: '' });
+    const id = setInterval(() => { const l = window.__game.sound; if (l && [...l.motors, l.squeal, l.refuel, l.crowd].every((g) => g < 1e-3)) { w.quietMs = Math.round(performance.now() - w.t0); w.conn = window.__game.net?.conn ?? ''; w.screen = window.__game.screen; w.net = l.net; clearInterval(id); } }, 20);
+    // reconnects are held off (__qaBlockWs) until the silence is seen: on loopback the first resume can land within a frame
+    window.__qaBlockWs = true;
+    window.__game.netDrop();
+  });
   await sleep(120);
   const drop = { held: { ...seat(ida).held }, connected: !!seat(ida).peer };
   drop.banner = await waitFor(a.page, () => document.getElementById('net-banner').textContent, undefined, 3000).then((h) => h.jsonValue()).catch(() => '');
+  await waitFor(a.page, () => window.__sndDrop.quietMs >= 0, undefined, 3000).catch(() => {});
+  await read(a.page, () => { window.__qaBlockWs = false; });
   await waitFor(a.page, () => window.__game.net && window.__game.net.conn === 'connected', undefined, 15000);
   await sleep(500);
   const rec = await read(a.page, () => ({ me: window.__game.net.me, reconnects: window.__game.net.reconnects, held: window.__game.input.held('throttle') }));
   c.ok('Disconnect while accelerating: the server neutralizes that car at once; the banner says reconnecting', !drop.held.up && drop.banner.startsWith(str('net.reconnecting')), drop);
   c.ok('Reconnect restores the same car and progress; the held key needs a fresh press', rec.me === ida && rec.reconnects > 0 && !rec.held && !seat(ida).held.up && A.lapsDone >= lapsA && A.status === 'running', { rec, laps: [lapsA, A.lapsDone] });
   await a.page.keyboard.up('KeyW');
+  // #177: silent within ~0.5 s of the drop (plus a frame or two of SwiftShader's slow frames, as the stall check allows),
+  // still on the race screen while reconnecting; after the reconnect a fresh press is heard again
+  const sndDrop = await read(a.page, () => window.__sndDrop);
+  const quietBy = 500 + 2 * Math.max(100, stall.frameMs);
+  c.ok(`Disconnect: the motors were sounding and every looping voice is at 0 within ${quietBy} ms, on the race screen while reconnecting (#177)`, sndBefore?.net === true && sndBefore.motors.some((g) => g > 0.01) && sndDrop.quietMs >= 0 && sndDrop.quietMs <= quietBy && sndDrop.screen === 'race' && sndDrop.conn === 'reconnecting', { quietBy, sndBefore, sndDrop });
+  await a.page.keyboard.down('KeyW');
+  const sndBack = await waitFor(a.page, () => { const l = window.__game.sound; return !!l && l.state === 'running' && l.live && l.net && l.crowd > 1e-3 && l.motors.some((g) => g > 0.01) && l; }, undefined, 8000).then((h) => h.jsonValue(), () => read(a.page, () => window.__game.sound));
+  await a.page.keyboard.up('KeyW');
+  c.ok('Reconnected: the link flag is back and the motors and crowd sound again on a fresh press (#177)', !!sndBack && sndBack.net && sndBack.motors.some((g) => g > 0.01) && sndBack.crowd > 1e-3, sndBack);
 
   // ---- reload the phone mid-race: Rejoin from the title within the grace period
   await b.page.reload();
