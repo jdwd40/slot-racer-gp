@@ -67,5 +67,6 @@ The build output is plain HTML/JS/CSS; serve the `dist/` folder from any static 
 - `docs/restore.md` — the restore drill (#144): Postgres dump and restore into a throwaway database, what a host loss keeps, unpacking a checked server release, server and static rollback.
 - `docs/accounts.md` — player accounts and driver profiles; `docs/accounts-evidence.md` — its evidence.
 - `docs/career.md` — career points, personal bests and race history; `docs/career-evidence.md` — its evidence.
+- `docs/feedback.md` — the playtest feedback board: in-game Feedback links, the public board at `/feedback/`, its API and owner setup.
 - `docs/validation.md` — repeatable browser checks, results and the remaining hardware validation.
 - `scripts/` — the browser and online checks, frame-time and tick statistics, the room server build/pack/smoke/load scripts and the local PostgreSQL runner.

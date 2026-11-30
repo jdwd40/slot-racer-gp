@@ -2,6 +2,7 @@
 // Vite bundle). Every value is validated and bounded; a bad value stops the process with a message naming the variable.
 import { LIMITS } from '../src/net/protocol';
 import { parsePodium } from './career';
+import { parseOwners } from './feedback';
 import { LINK_AWAY_MS } from './room';
 import type { Level } from './log';
 
@@ -60,6 +61,8 @@ export interface Config {
   careerPoints: readonly number[];
   /** where results the database could not take yet are queued durably (SLOTRUSH_SPOOL_DIR); null: memory only */
   spoolDir: string | null;
+  /** game usernames that own the feedback board (SLOTRUSH_FEEDBACK_OWNERS): they close, reopen and hide issues (docs/feedback.md) */
+  feedbackOwners: string[];
   logLevel: Level;
   version: string;
 }
@@ -106,6 +109,8 @@ export function loadConfig(env: Env = process.env): Config {
   try { inputTimeoutMs = int(env, 'SLOTRUSH_INPUT_TIMEOUT_MS', LIMITS.inputTimeoutMs, 250, LINK_AWAY_MS - 1); } catch {
     throw new Error(`SLOTRUSH_INPUT_TIMEOUT_MS must be an integer from 250 to ${LINK_AWAY_MS - 1}, below the ${LINK_AWAY_MS} ms away delay (LINK_AWAY_MS) (got ${JSON.stringify(env.SLOTRUSH_INPUT_TIMEOUT_MS)})`);
   }
+  let feedbackOwners: string[];
+  try { feedbackOwners = parseOwners(env.SLOTRUSH_FEEDBACK_OWNERS); } catch (e) { throw new Error(`${(e as Error).message} (comma-separated game usernames)`); }
   if (mode === 'production' && databaseUrl && !spoolDir) throw new Error('SLOTRUSH_SPOOL_DIR is required in production with DATABASE_URL (results the database cannot take yet are queued there)');
   return {
     env: mode, host,
@@ -138,7 +143,7 @@ export function loadConfig(env: Env = process.env): Config {
     healthDbCacheMs: int(env, 'SLOTRUSH_HEALTH_DB_CACHE_MS', 2000, 0, 60000),
     sessionSecret,
     cookieSecure: bool(env, 'SLOTRUSH_COOKIE_SECURE', mode === 'production'),
-    careerPoints, spoolDir,
+    careerPoints, spoolDir, feedbackOwners,
     logLevel,
     version: env.SLOTRUSH_VERSION ?? 'dev',
   };
