@@ -18,6 +18,7 @@ import type { RoomManager } from './rooms';
 import { PgSessionStore, type SessionAccount } from './sessionStore';
 import { makeScoring, type Scoring } from './career';
 import { careerStats } from './stats';
+import { createFeedbackRoutes } from './feedback';
 import { limitKey } from './netkey';
 import type { DurationStats } from './tickstats';
 
@@ -148,10 +149,10 @@ export function createApp({ cfg, log, manager, pool = null, sessionCheckMs = SES
     res.writeHead(status, { 'content-type': 'application/json; charset=utf-8', 'cache-control': 'no-store', 'content-length': Buffer.byteLength(s), 'x-content-type-options': 'nosniff' });
     res.end(s);
   };
-  const readBody = (req: IncomingMessage): Promise<unknown> => new Promise((resolve, reject) => {
+  const readBody = (req: IncomingMessage, max = BODY_MAX): Promise<unknown> => new Promise((resolve, reject) => {
     let n = 0; const chunks: Buffer[] = [];
     let over = false;
-    req.on('data', (c: Buffer) => { if (over) return; n += c.length; if (n > BODY_MAX) { over = true; reject(new Error('too_large')); } else chunks.push(c); });
+    req.on('data', (c: Buffer) => { if (over) return; n += c.length; if (n > max) { over = true; reject(new Error('too_large')); } else chunks.push(c); });
     req.on('end', () => { if (over) return; try { resolve(JSON.parse(Buffer.concat(chunks).toString('utf8'))); } catch { reject(new Error('malformed')); } });
     req.on('error', reject);
   });
@@ -175,7 +176,7 @@ export function createApp({ cfg, log, manager, pool = null, sessionCheckMs = SES
         lengths: [...LENGTH_IDS],
         // the car-setup presets seats accept (#133): a page offers its setup selector online only when this lists them
         setups: [...SETUP_IDS],
-        accounts: !!accounts, profiles: !!accounts, career: !!accounts, db, scoring: scoring.version, pendingResults: pendingResults(), unsavedResults: unsavedResults(), uptimeS: Math.round((Date.now() - started) / 1000),
+        accounts: !!accounts, profiles: !!accounts, career: !!accounts, feedback: !!feedback, db, scoring: scoring.version, pendingResults: pendingResults(), unsavedResults: unsavedResults(), uptimeS: Math.round((Date.now() - started) / 1000),
         rooms: st.rooms, roomCap: cfg.roomCap, racing: st.racing, humans: st.humans, connections: conns, maxConnections: cfg.maxConnections,
         // tickMaxMs keeps its historical name and meaning: the decayed recent-load signal admission uses (also tickLoadMs).
         // It is not a peak; true peaks and percentiles are in `ticks` and `tickLag` (#54, docs/online-server.md)
@@ -195,6 +196,10 @@ export function createApp({ cfg, log, manager, pool = null, sessionCheckMs = SES
       if (url.startsWith('/api/auth/')) { await auth(req, res, url.slice('/api/auth/'.length)); return; }
       if (url === '/api/profile') { await profile(req, res); return; }
       if (url === '/api/profile/stats') { await stats(req, res); return; }
+      if (url === '/api/feedback' || url.startsWith('/api/feedback/')) {
+        if (!feedback) { json(res, 503, { error: 'feedback_unavailable' }); return; }
+        await feedback.handle(req, res, url.slice('/api/feedback'.length)); return;
+      }
       json(res, 404, { error: 'not_found' });
     } catch (e) {
       log.error('http.error', { url, error: String(e) });
@@ -215,14 +220,31 @@ export function createApp({ cfg, log, manager, pool = null, sessionCheckMs = SES
     if (!String(req.headers['content-type'] ?? '').startsWith('application/json')) { json(res, 415, { error: 'content_type' }); return false; }
     return true;
   };
-  const body = async (req: Req, res: ServerResponse, allowed: readonly string[]): Promise<Record<string, unknown> | null> => {
+  const body = async (req: Req, res: ServerResponse, allowed: readonly string[], max = BODY_MAX): Promise<Record<string, unknown> | null> => {
     let b: unknown;
-    try { b = await readBody(req); } catch (e) { json(res, (e as Error).message === 'too_large' ? 413 : 400, { error: (e as Error).message }); return null; }
+    try { b = await readBody(req, max); } catch (e) { json(res, (e as Error).message === 'too_large' ? 413 : 400, { error: (e as Error).message }); return null; }
     // unknown fields (an accountId, an email...) are refused, never ignored: identity only ever comes from the session
     if (!b || typeof b !== 'object' || Array.isArray(b) || Object.keys(b).some((k) => !allowed.includes(k))) { json(res, 400, { error: 'malformed' }); return null; }
     return b as Record<string, unknown>;
   };
   const publicProfile = (p: { displayName: string; updatedAt: string | null }) => ({ displayName: p.displayName, updatedAt: p.updatedAt });
+
+  // the playtest feedback board (server/feedback.ts): needs the database; identity, as everywhere, only from the session
+  const feedback = pool && accounts ? createFeedbackRoutes({
+    pool, owners: cfg.feedbackOwners, log, now: manager.now,
+    http: {
+      json, writeGuard: (req, res) => writeGuard(req as Req, res),
+      readJson: (req, res, allowed, max) => body(req as Req, res, allowed, max),
+      limitKey: (req) => limitKey(clientIp(req)),
+      viewer: async (req, res) => {
+        if (!await loadSession(req as Req, res)) return false;
+        const acct = (req as Req).session?.account;
+        if (!acct) return null;
+        const p = await accounts.profile(acct.id);
+        return p ? { id: acct.id, username: acct.username, displayName: p.displayName } : null;
+      },
+    },
+  }) : null;
 
   async function auth(req: Req, res: ServerResponse, what: string): Promise<void> {
     if (!accounts) { json(res, 503, { error: 'accounts_unavailable' }); return; }

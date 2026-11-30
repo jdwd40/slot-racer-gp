@@ -424,7 +424,7 @@ These steps run as an administrator on the site host (`ssh app-vps`). None of th
    sudo ln -sfn releases/slotrush-server-<rev> /srv/slotrush-server/current.new && sudo mv -T /srv/slotrush-server/current.new /srv/slotrush-server/current
    ```
 
-6. **Migrate**, then check the schema. On an existing database, back it up first ([accounts.md](accounts.md#backup-and-restore)); release #24 adds `002_driver_profiles`, release #25 adds `003_career_awards_bests` ([career.md](career.md#production-activation-owner)), release #133 adds `004_setup_bests`:
+6. **Migrate**, then check the schema. On an existing database, back it up first ([accounts.md](accounts.md#backup-and-restore)); release #24 adds `002_driver_profiles`, release #25 adds `003_career_awards_bests` ([career.md](career.md#production-activation-owner)), release #133 adds `004_setup_bests`, the feedback board adds `005_feedback` ([feedback.md](feedback.md)):
 
    ```bash
    cd /srv/slotrush-server/current

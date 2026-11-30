@@ -8,4 +8,4 @@ const proxy = {
   "/ws": { target: backend.replace(/^http/, "ws"), ws: true, changeOrigin: false },
 };
 
-export default defineConfig({ base: "./", build: { target: "es2022", sourcemap: false }, server: { proxy }, preview: { proxy } });
+export default defineConfig({ base: "./", build: { target: "es2022", sourcemap: false, rollupOptions: { input: { main: "index.html", feedback: "feedback/index.html" } } }, server: { proxy }, preview: { proxy } });

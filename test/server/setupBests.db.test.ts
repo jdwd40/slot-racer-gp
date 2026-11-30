@@ -63,8 +63,8 @@ describe.skipIf(!URL)('PostgreSQL: personal bests per car setup and tuning (#133
     expect(await new PgResultSink(pool).consume(old)).toBe('stored');
     const before = { pb: await rows('personal_bests', account), awards: (await pool.query('SELECT * FROM career_awards')).rows, results: (await pool.query('SELECT race_id, digest, envelope FROM race_results')).rows };
     expect(before.pb.map((r) => r.lap_ms)).toEqual([8200]);
-    expect((await schemaStatus(pool)).missing).toEqual(['004_setup_bests']);
-    expect(await migrate(pool)).toEqual(['004_setup_bests']);
+    expect((await schemaStatus(pool)).missing).toEqual(['004_setup_bests', '005_feedback']);
+    expect(await migrate(pool)).toEqual(['004_setup_bests', '005_feedback']);
     expect(await migrate(pool)).toEqual([]);
     expect((await schemaStatus(pool)).current).toBe(true);
     expect(await rows('personal_bests', account)).toEqual(before.pb);

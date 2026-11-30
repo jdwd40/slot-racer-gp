@@ -155,6 +155,44 @@ CREATE TABLE setup_bests (
 );
 `,
   },
+  {
+    // The playtest feedback board (server/feedback.ts, docs/feedback.md). Additive only: two new tables, nothing existing is
+    // touched. A release before it ignores them; reverting is dropping both. Guests post with a typed name (account_id NULL);
+    // is_owner is set only from an account in SLOTRUSH_FEEDBACK_OWNERS. No address or contact detail is stored.
+    id: '005_feedback',
+    sql: `
+CREATE TABLE feedback_issues (
+  id bigint GENERATED ALWAYS AS IDENTITY PRIMARY KEY,
+  kind text NOT NULL CHECK (kind IN ('bug', 'feedback')),
+  title text NOT NULL CHECK (char_length(title) BETWEEN 3 AND 100),
+  body text NOT NULL CHECK (char_length(body) <= 2000),
+  author_name text NOT NULL CHECK (char_length(author_name) BETWEEN 1 AND 24),
+  account_id bigint REFERENCES accounts(id) ON DELETE SET NULL,
+  is_owner boolean NOT NULL DEFAULT false,
+  context jsonb NOT NULL DEFAULT '{}'::jsonb CHECK (jsonb_typeof(context) = 'object'),
+  status text NOT NULL DEFAULT 'open' CHECK (status IN ('open', 'closed')),
+  hidden boolean NOT NULL DEFAULT false,
+  created_at timestamptz NOT NULL DEFAULT now(),
+  updated_at timestamptz NOT NULL DEFAULT now(),
+  closed_at timestamptz,
+  closed_by bigint REFERENCES accounts(id) ON DELETE SET NULL
+);
+CREATE INDEX feedback_issues_list ON feedback_issues (status, id DESC) WHERE NOT hidden;
+
+CREATE TABLE feedback_comments (
+  id bigint GENERATED ALWAYS AS IDENTITY PRIMARY KEY,
+  issue_id bigint NOT NULL REFERENCES feedback_issues(id) ON DELETE CASCADE,
+  kind text NOT NULL DEFAULT 'comment' CHECK (kind IN ('comment', 'closed', 'reopened')),
+  body text NOT NULL CHECK (char_length(body) <= 2000 AND (kind <> 'comment' OR char_length(body) >= 1)),
+  author_name text NOT NULL CHECK (char_length(author_name) BETWEEN 1 AND 24),
+  account_id bigint REFERENCES accounts(id) ON DELETE SET NULL,
+  is_owner boolean NOT NULL DEFAULT false,
+  hidden boolean NOT NULL DEFAULT false,
+  created_at timestamptz NOT NULL DEFAULT now()
+);
+CREATE INDEX feedback_comments_issue ON feedback_comments (issue_id, id);
+`,
+  },
 ];
 
 export const SCHEMA_VERSION = MIGRATIONS[MIGRATIONS.length - 1].id;
