@@ -65,6 +65,38 @@ describe('converted stop-and-go (#184 part 5)', () => {
   });
 });
 
+describe('time penalty for a third offence while a stop was owed (#185)', () => {
+  it('is listed on its own and is never read as a converted stop', () => {
+    const pen = rowOf(card({ ...base(), offences: 6, stopGos: 1, served: 1, owedTime: 1 }, { timePen: PEN.timeSeconds }), 'pen');
+    expect(pen).toContain(t('deb.penSg', { n: 1, served: 1 }));
+    expect(pen).toContain(t('deb.penOwedTime', { n: 1, s: PEN.timeSeconds }));
+    expect(pen).toContain(t('deb.penTime', { n: PEN.timeSeconds }));
+    expect(pen).not.toContain('converted');
+  });
+  it('alongside a converted stop, each is counted correctly', () => {
+    // one stop served, a second awarded too late and converted, and one owed-stop penalty: +20 s in all, one converted
+    const pen = rowOf(card({ ...base(), offences: 9, stopGos: 2, served: 1, owedTime: 1 }, { timePen: 2 * PEN.timeSeconds }), 'pen');
+    expect(pen).toContain(t('deb.penSgConv', { n: 2, served: 1, c: 1, s: PEN.timeSeconds }));
+    expect(pen).toContain(t('deb.penOwedTime', { n: 1, s: PEN.timeSeconds }));
+    expect(pen).toContain(t('deb.penTime', { n: 2 * PEN.timeSeconds }));
+  });
+  it('an unserved stop (DQ) with only owed-stop time is not called converted', () => {
+    const pen = rowOf(card({ ...base(), offences: 6, stopGos: 1, owedTime: 2 }, { status: 'dq', dqReason: 'stopGo', timePen: 2 * PEN.timeSeconds }), 'pen');
+    expect(pen).toContain(t('deb.penSg', { n: 1, served: 0 }));
+    expect(pen).toContain(t('deb.penOwedTime', { n: 2, s: PEN.timeSeconds }));
+    expect(pen).not.toContain('converted');
+  });
+  it('the summary field is optional: absent without one, a count when received', () => {
+    const r = fresh(); r.update(1 / 60, {});
+    expect(r.debrief(r.cars[0].id)).not.toHaveProperty('owedTime');
+    expect(rowOf(card(base()), 'pen')).toBe(t('deb.penNone'));
+    const env = (d: object) => ({ debrief: { v: 1, drivers: [d] } });
+    expect(readDebrief(env({ ...base(), owedTime: 2 }), 'h1')).toMatchObject({ owedTime: 2 });
+    expect(readDebrief(env({ ...base(), owedTime: -1 }), 'h1')).toBeNull();
+    expect(readDebrief(env({ ...base(), owedTime: 1.5 }), 'h1')).toBeNull();
+  });
+});
+
 describe('pit queue advisory names whose stop it is (#184 part 4)', () => {
   it('names the car in the box, for a driver who owes no stop', () => {
     const r = fresh();

@@ -3713,6 +3713,17 @@ async function debrief(run, c) {
     c.ok('Online result (#184): brake-checked listed apart from hit by others, and the stop converted into +10 s says so',
       n184.kind === 'ok' && n184.rows.inc.includes(S('deb.incBrakeChecked', { n: 1 })) && n184.rows.inc.includes(S('deb.incHitBy', { n: 0 }))
       && n184.rows.pen.includes(S('deb.penSgConv', { n: 1, served: 0, c: 1, s: 10 })) && n184.rows.pen.includes(S('deb.penTime', { n: 10 })), n184.rows);
+    // #185: +10 s for a third offence while a stop was owed is listed on its own, so with one stop served it is not a converted stop,
+    // and beside a converted stop the converted count stays right (+20 s: one converted, one owed-stop penalty)
+    const t185 = (n) => ({ ...base, classification: base.classification.map((x) => (x.id === 'h1' ? { ...x, timePen: n } : x)) });
+    const d185 = { ...dbf, tows: 0, forced: { towS: 0, recS: 0, penS: 0 }, offences: 6, stopGos: 1, served: 1, owedTime: 1 };
+    await read(page, ([b, x]) => window.__game.qaNetResult({ ...b, raceId: 'qa-185a', debrief: { v: 1, drivers: [x] } }, 'h1'), [t185(10), d185]);
+    const n185a = await card(page);
+    await read(page, ([b, x]) => window.__game.qaNetResult({ ...b, raceId: 'qa-185b', debrief: { v: 1, drivers: [x] } }, 'h1'), [t185(20), { ...d185, offences: 9, stopGos: 2 }]);
+    const n185b = await card(page);
+    c.ok('Online result (#185): +10 s for a third offence while a stop was owed is listed apart, and a converted stop is still counted right',
+      n185a.kind === 'ok' && n185a.rows.pen.includes(S('deb.penSg', { n: 1, served: 1 })) && n185a.rows.pen.includes(S('deb.penOwedTime', { n: 1, s: 10 })) && !n185a.rows.pen.includes('converted')
+      && n185b.rows.pen.includes(S('deb.penSgConv', { n: 2, served: 1, c: 1, s: 10 })) && n185b.rows.pen.includes(S('deb.penOwedTime', { n: 1, s: 10 })) && n185b.rows.pen.includes(S('deb.penTime', { n: 20 })), [n185a.rows, n185b.rows]);
     // a result from a server older than debriefs: unavailable, no figures, no takeaway, no clean-race claim
     await read(page, (b) => window.__game.qaNetResult({ ...b, raceId: 'qa-3' }, 'h1'), base);
     const n3 = await card(page);

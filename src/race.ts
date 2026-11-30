@@ -324,7 +324,8 @@ export type RaceEvent =
   | { type: 'tow'; car: Car }
   /** a stopped car was moved off the racing lane to its own bay (#69): once per recovery, for every client */
   | { type: 'recover'; car: Car }
-  | { type: 'offence'; car: Car; other: Car; n: number; cause: OffenceCause; stop: boolean }
+  /** `owed`: a stop-and-go was already owed (#185), so a third strike is the time penalty, never a second stop */
+  | { type: 'offence'; car: Car; other: Car; n: number; cause: OffenceCause; stop: boolean; owed?: true }
   | { type: 'served'; car: Car }
   | { type: 'go' }
   | { type: 'light'; n: number };

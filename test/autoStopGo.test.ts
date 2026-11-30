@@ -179,7 +179,8 @@ describe('the box', () => {
     award(r, P, rival);
     run(r, driver(UP), 10, () => P.sgCtl);
     r.offence(P, rival, 'rear');
-    expect([P.offences, P.sgOwed, P.sgDue]).toEqual([0, PEN.stopSeconds, LAP]);
+    // #185: the contact is a warning while the stop is owed; the stop itself is untouched
+    expect([P.offences, P.sgOwed, P.sgDue]).toEqual([1, PEN.stopSeconds, LAP]);
     run(r, UP, 20, () => P.sgServing);
     const { still } = stationaryInBox(r, UP, 10);
     expect(still).toBeGreaterThanOrEqual(PEN.stopSeconds - 2 * DT);

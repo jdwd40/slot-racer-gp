@@ -70,12 +70,23 @@ function timePenalty(r: Race, c: Car, message: string): void {
  */
 export type OffenceCause = 'rear' | 'cut' | 'brake';
 
+/**
+ * One at-fault contact. Since #185 (rules race-core-2026.11.11) it counts while a stop-and-go is already owed too: the event
+ * then carries `owed: true`, strikes 1 and 2 are the usual warnings, and the third adds the fixed time penalty (PEN.timeSeconds)
+ * to the result instead of a second stop. The owed stop is untouched, and the strikes reset as after any award.
+ */
 export function collisionOffence(r: Race, c: Car, other: Car, cause: OffenceCause): void {
-  if (c.status !== 'running' || c.finished || c.sgOwed > 0) return;
+  if (c.status !== 'running' || c.finished) return;
   const n = ++c.offences;
-  if (n < 3) { r.emit({ type: 'offence', car: c, other, n, cause, stop: false }); return; }
+  const owed = c.sgOwed > 0 ? { owed: true as const } : {};
+  if (n < 3) { r.emit({ type: 'offence', car: c, other, n, cause, stop: false, ...owed }); return; }
 
   c.offences = 0;
+  if (c.sgOwed > 0) {
+    r.emit({ type: 'offence', car: c, other, n, cause, stop: false, owed: true });
+    c.timePen += PEN.timeSeconds;   // announced from the event (pen.timeOwed), which names the contact
+    return;
+  }
   const due = r.firstReachableAppr(c);
   if (!r.practice && due > r.targetLaps) {
     r.emit({ type: 'offence', car: c, other, n, cause, stop: true });

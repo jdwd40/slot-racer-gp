@@ -18,7 +18,7 @@ function hit(r: Race, A: Car, B: Car, u = 40) {
 function separate(r: Race, A: Car, B: Car) { place(B, A.u - 6, 1, 10); stepEvents(r, 2); }
 
 describe('offence escalation', () => {
-  it('warns twice per stop-and-go and ignores new offences until it is served', () => {
+  it('warns twice per stop-and-go, and a fresh count after service awards the next stop', () => {
     const r = fresh(); park(r);
     const A = r.cars[2], B = r.cars[3];
     let o = hit(r, A, B);
@@ -37,11 +37,7 @@ describe('offence escalation', () => {
     expect(B.sgDeferred).toBe(false);
 
     expect(B.offences).toBe(0);
-    separate(r, A, B); o = hit(r, A, B);
-    expect(o).toHaveLength(0);
-    expect(B.sgOwed).toBe(PEN.stopSeconds);
-    expect(B.timePen).toBe(0);
-    expect(B.sgDue).toBe(due); expect(B.sgDeferred).toBe(false);
+    expect(o[0]).not.toHaveProperty('owed');
     expect(A.offences).toBe(0);
 
     place(B, T.PEN_S, -1, 0);
@@ -52,9 +48,54 @@ describe('offence escalation', () => {
     for (const n of [1, 2, 3]) {
       separate(r, A, B); o = hit(r, A, B);
       expect(o[0]).toMatchObject({ n, stop: n === 3 });
+      expect(o[0]).not.toHaveProperty('owed');
     }
     expect(B.offences).toBe(0);
     expect(B.sgOwed).toBe(PEN.stopSeconds);
+    expect(B.timePen).toBe(0);
+  });
+
+  it('while a stop is owed contacts still count: warnings 1 and 2, then +10 s instead of a second stop (#185)', () => {
+    const r = fresh(); park(r);
+    const A = r.cars[2], B = r.cars[3];
+    for (let i = 0; i < 3; i++) { separate(r, A, B); hit(r, A, B); }
+    expect(B.sgOwed).toBe(PEN.stopSeconds);
+    const due = B.sgDue;
+    let o: ReturnType<typeof hit>;
+    for (const n of [1, 2]) {
+      separate(r, A, B); o = hit(r, A, B);
+      expect(o).toEqual([expect.objectContaining({ car: B, other: A, n, cause: 'rear', stop: false, owed: true })]);
+      expect(B).toMatchObject({ offences: n, sgOwed: PEN.stopSeconds, timePen: 0 });
+    }
+    separate(r, A, B);
+    place(A, 40, 1, 10); place(B, 40 - T.CAR_LEN + 0.1, 1, 16);
+    const ev = stepEvents(r, 1);
+    o = offences(ev);
+    expect(o).toEqual([expect.objectContaining({ car: B, n: 3, stop: false, owed: true })]);
+    // the owed stop is untouched (no second stop, same deadline), the result takes the fixed time, and the count clears
+    expect(B).toMatchObject({ offences: 0, sgOwed: PEN.stopSeconds, sgDue: due, sgDeferred: false, timePen: PEN.timeSeconds, status: 'running' });
+    expect(msgs(ev)).not.toContain('msg.sgTimeLate');
+    expect(A).toMatchObject({ offences: 0, timePen: 0 });
+    // a fourth contact while still owed starts the next count with a warning
+    separate(r, A, B); o = hit(r, A, B);
+    expect(o).toEqual([expect.objectContaining({ n: 1, stop: false, owed: true })]);
+    // the debrief keeps it apart from stops: 3 + 3 + 1 offences, one stop awarded, one owed-stop time penalty
+    expect(r.debrief(B.id)).toMatchObject({ offences: 7, stopGos: 1, served: 0, owedTime: 1 });
+    expect(r.debrief(A.id)).toMatchObject({ hitBy: 7 });
+    expect(r.debrief(A.id)).not.toHaveProperty('owedTime');
+
+    // once the stop is served, the count carries on normally: the strike from while it was owed counts, and the third awards a stop
+    place(B, T.PEN_S, -1, 0);
+    B.mode = 'pitlane'; B.d = T.pitD(T.PEN_S);
+    r.pit.grant('box', B);
+    r.servePenalty(B, T.PEN_S, PEN.stopSeconds);
+    expect(B).toMatchObject({ sgOwed: 0, offences: 1 });
+    for (const n of [2, 3]) {
+      separate(r, A, B); o = hit(r, A, B);
+      expect(o[0]).toMatchObject({ n, stop: n === 3 });
+      expect(o[0]).not.toHaveProperty('owed');
+    }
+    expect(B).toMatchObject({ offences: 0, sgOwed: PEN.stopSeconds, timePen: PEN.timeSeconds });
   });
 
   it('counts continuous contact as a single incident', () => {
@@ -184,15 +225,20 @@ describe('brake-checks (#182)', () => {
     expect(rear).toMatchObject({ offences: 0, sgOwed: 0, timePen: 0 });
   });
 
-  it('a fourth brake check while the stop is owed adds nothing', () => {
+  it('brake checks while the stop is owed still count: two warnings, then +10 s, never the follower (#185)', () => {
     const run = brakingContact('straight');
     for (let i = 0; i < 2; i++) brakingContact('straight', run);
     expect(run.front.sgOwed).toBe(PEN.stopSeconds);
-    const { events } = brakingContact('straight', run);
-    expect(events.some((e) => e.type === 'bump')).toBe(true);
-    expect(offences(events)).toHaveLength(0);
-    expect(run.front).toMatchObject({ sgOwed: PEN.stopSeconds, offences: 0, timePen: 0 });
-    expect(run.rear).toMatchObject({ offences: 0, sgOwed: 0 });
+    const o = [1, 2, 3].map(() => {
+      const { events } = brakingContact('straight', run);
+      expect(events.some((e) => e.type === 'bump')).toBe(true);
+      return offences(events);
+    });
+    expect(o).toEqual([1, 2, 3].map((n) => [expect.objectContaining({ car: run.front, other: run.rear, cause: 'brake', n, stop: false, owed: true })]));
+    expect(run.front).toMatchObject({ sgOwed: PEN.stopSeconds, offences: 0, timePen: PEN.timeSeconds });
+    expect(run.rear).toMatchObject({ offences: 0, sgOwed: 0, timePen: 0 });
+    expect(run.r.debrief(run.rear.id)).toMatchObject({ offences: 0, hitBy: 0, brakeChecked: 6 });
+    expect(run.r.debrief(run.front.id)).toMatchObject({ offences: 6, stopGos: 1, owedTime: 1 });
   });
 
   it('a third brake check after the last usable entrance becomes the time penalty', () => {
