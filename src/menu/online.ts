@@ -20,6 +20,7 @@ import type { NetWaitGuard, NetWaitView } from '../net/netwait';
 import { LIVERIES as NET_LIVERIES, LIMITS, cleanName, type AwardsView, type ChampionshipTag, type LiveryId, type PublicRoom } from '../net/protocol';
 import { colorDot, controlsHtml, lengthRadiosHtml, lengthTag, setupChip, setupRadiosHtml, setupTag } from './controls';
 import type { Screen } from './types';
+import { soundButtonHtml } from '../soundPref';
 
 /** Text from other people (driver names, room codes) is always escaped before it goes into markup. */
 const esc = escHtml;
@@ -286,6 +287,7 @@ export function createOnline(hub: OnlineDeps) {
     enter('pause');
     overlay.className = 'overlay show';
     overlay.innerHTML = `<div class="card">
+      ${soundButtonHtml()}
       <h2>${t('net.menuTitle')}</h2>
       <p>${t('net.menuNote')}</p>
       ${controlsHtml()}

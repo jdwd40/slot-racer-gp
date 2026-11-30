@@ -1339,17 +1339,21 @@ async function touch(run, c) {
   await s.keys.release();
   c.ok('Driven on the pad alone: Pit routes outside and enters the pit lane', entry.mode === 'pitlane', { mode: entry.mode, side: entry.side });
 
-  // audio: back from a suspended context on the next touch, with mute kept
-  await read(page, () => window.__game.suspendAudio());
-  await f.tap('#b-more');
-  await page.locator('#b-snd').tap();
-  const muted = await read(page, () => window.__game.muted);
+  // audio: back from a suspended context on the next touch; muted (#174) a touch leaves it suspended, unmuting resumes it
   await read(page, () => window.__game.suspendAudio());
   await f.tap('#t-brake');
   await waitFor(page, () => window.__game.audio === 'running', undefined, 3000).catch(() => {});
-  const audioBack = await read(page, () => ({ state: window.__game.audio, muted: window.__game.muted }));
-  c.ok('Audio resumes from a pad touch and stays muted', muted && audioBack.state === 'running' && audioBack.muted, audioBack);
+  const audioBack = await read(page, () => window.__game.audio);
+  await f.tap('#b-more');
   await page.locator('#b-snd').tap();
+  const muted = await read(page, () => window.__game.muted);
+  await f.tap('#t-brake');
+  await sleep(300);
+  const mutedTouch = await read(page, () => ({ state: window.__game.audio, muted: window.__game.muted }));
+  await page.locator('#b-snd').tap();
+  await waitFor(page, () => window.__game.audio === 'running', undefined, 3000).catch(() => {});
+  const unmuted = await read(page, () => ({ state: window.__game.audio, muted: window.__game.muted }));
+  c.ok('Audio resumes from a pad touch; muted, a touch leaves it suspended; the Sound button unmutes and resumes it', audioBack === 'running' && muted && mutedTouch.state === 'suspended' && mutedTouch.muted && unmuted.state === 'running' && !unmuted.muted, { audioBack, mutedTouch, unmuted });
 
   // out through the menus
   await f.tap('#t-view');
@@ -4161,7 +4165,7 @@ function measureTitleLayout() {
   const cr = card.getBoundingClientRect();
   const rect = (e) => { const r = e.getBoundingClientRect(); return { x: Math.round(r.x), y: Math.round(r.y), r: Math.round(r.right), b: Math.round(r.bottom), w: Math.round(r.width), h: Math.round(r.height) }; };
   const hit = (a, b) => a.x < b.r - 0.5 && b.x < a.r - 0.5 && a.y < b.b - 0.5 && b.y < a.b - 0.5;
-  const ACTIONS = ['o-start', 'o-practice', 'o-champ', 'o-champ-cont', 'o-champ-view', 'o-boards', 'o-online', 'o-account', 'o-help', 'o-settings', 'o-modes'];
+  const ACTIONS = ['o-start', 'o-practice', 'o-champ', 'o-champ-cont', 'o-champ-view', 'o-boards', 'o-online', 'o-account', 'o-help', 'o-settings', 'o-modes', 'o-sound'];
   const acts = {};
   for (const id of ACTIONS) {
     const e = document.getElementById(id);
@@ -4228,6 +4232,8 @@ async function titlelayout(run, c) {
       const short = h <= 500 && w > h;
       const phone = w <= 700 || h <= 500;
       if (!(w === 568 && h === 320)) c.ok(`${tag}: Start Race wholly on screen and on top with the card unscrolled`, !!st && st.onScreen && st.top === 'o-start', { start: st, card: m.card });
+      const so = m.acts['o-sound'];
+      c.ok(`${tag}: the sound toggle (#174) is on screen and on top with the card unscrolled, ${touch ? 48 : 44} px or more`, !!so && so.onScreen && so.top === 'o-sound' && so.w >= (touch ? 48 : 44) && so.h >= (touch ? 48 : 44), so);
       c.ok(`${tag}: nothing on the title is sticky or fixed, no sideways page, no action overlaps another action or a race option, and none cuts its label off`, m.pinned.length === 0 && m.pageX <= 0 && m.overlaps.length === 0 && m.clipped.length === 0, { pinned: m.pinned, overlaps: m.overlaps, clipped: m.clipped, pageX: m.pageX });
       if (short) {
         // a phone on its side: every essential action on top where a finger lands; those not on screen unscrolled are brought into view first
@@ -4603,7 +4609,58 @@ async function audio(run, c) {
   await read(page, () => window.__game.showTitle());
   await keys.release();
   c.ok('Quit to title from a live race: every looping gain reaches 0', racing && await silent(), await snd());
-  return s;
+  await s.context.close();
+  c.ok('No page or console errors (first page)', s.errors.length === 0, s.errors.slice(0, 5));
+
+  // #174: muted on the title, remembered across a reload, still muted in the race; unmuted from the race menu, heard on Resume
+  const m = await open(run, { viewport: { width: 1280, height: 800 } });
+  const mp = m.page;
+  const toggles = () => read(mp, () => [...document.querySelectorAll('[data-snd]')].filter((b) => b.getClientRects().length).map((b) => ({ id: b.id, pressed: b.getAttribute('aria-pressed'), label: b.getAttribute('aria-label'), icon: b.textContent })));
+  await mp.click('#o-sound');
+  const t0 = await read(mp, () => ({ muted: window.__game.muted, stored: localStorage.getItem('srgp.muted'), sound: window.__game.sound }));
+  c.ok('Title: the sound toggle mutes, is stored, and any context is silent (master 0, suspended)', t0.muted && t0.stored === '1' && (!t0.sound || (t0.sound.master === 0 && t0.sound.state === 'suspended')), t0);
+  await m.load();
+  await frames(mp, 2);
+  const t1 = await toggles();
+  c.ok('Reload: still muted before any sound, the title toggle shows muted (aria-pressed false, label Sound)', await read(mp, () => window.__game.muted) && t1.some((b) => b.id === 'o-sound') && t1.every((b) => b.pressed === 'false' && b.label === STRINGS['ctl.sound'] && b.icon === '🔇'), t1);
+  await mp.click('[data-rlen="sprint"]');
+  await mp.click('#o-start');
+  await waitFor(mp, () => window.__game.screen === 'race');
+  await read(mp, () => window.__game.advance(7));
+  await m.keys.set('KeyW', true);
+  await sleep(500);
+  const r1 = await read(mp, () => ({ muted: window.__game.muted, sound: window.__game.sound, hud: document.getElementById('b-snd').getAttribute('aria-pressed'), icon: document.getElementById('b-snd').textContent }));
+  await m.keys.set('KeyW', false);
+  c.ok('Race after reload: still muted (master 0 and the context suspended), the HUD sound button shows muted', r1.muted && !!r1.sound && r1.sound.master === 0 && r1.sound.state === 'suspended' && r1.hud === 'false' && r1.icon === '🔇', r1);
+  await m.keys.tap('Escape');
+  await waitFor(mp, () => window.__game.screen === 'pause');
+  // the race menu's toggle at the phone sizes: on screen, on top where a finger lands, 44 px or more
+  const menuAt = [];
+  for (const [w, h] of [[360, 640], [390, 844], [640, 360], [844, 390], [568, 320]]) {
+    await mp.setViewportSize({ width: w, height: h });
+    await frames(mp, 2);
+    menuAt.push({ size: `${w}x${h}`, ...await read(mp, () => { const b = document.getElementById('o-sound').getBoundingClientRect(); return { x: Math.round(b.x), y: Math.round(b.y), w: Math.round(b.width), h: Math.round(b.height), on: b.x >= 0 && b.y >= 0 && b.right <= innerWidth && b.bottom <= innerHeight, top: document.elementFromPoint(b.x + b.width / 2, b.y + b.height / 2)?.closest('button')?.id ?? null }; }) });
+    if (w === 360) await mp.screenshot({ path: path.join(run.out, 'audio-pause-sound-360x640.png') });
+  }
+  await mp.setViewportSize({ width: 1280, height: 800 });
+  await frames(mp, 2);
+  c.ok('Race menu at phone sizes: the sound toggle is on screen, on top and 44 px or more', menuAt.every((x) => x.on && x.top === 'o-sound' && x.w >= 44 && x.h >= 44), menuAt);
+  await mp.click('#o-sound');
+  const p1 = await read(mp, () => ({ muted: window.__game.muted, stored: localStorage.getItem('srgp.muted') }));
+  const p1t = await toggles();
+  c.ok('Race menu: its sound toggle unmutes and is stored; every toggle (menu and HUD) shows sound on', !p1.muted && p1.stored === '0' && p1t.length >= 1 && p1t.every((b) => b.pressed === 'true' && b.icon === '🔊') && await read(mp, () => document.getElementById('b-snd').getAttribute('aria-pressed') === 'true'), { p1, p1t });
+  await mp.click('#o-resume');   // (Enter would press the focused sound toggle again: a focused menu button keeps Enter)
+  await waitFor(mp, () => window.__game.screen === 'race');
+  const heard = await (async () => { await m.keys.set('KeyW', true); const ok = await waitFor(mp, () => { const l = window.__game.sound; return !!l && l.state === 'running' && l.master > 0.1 && l.motors.some((g) => g > 0.01); }, undefined, 5000).then(() => true, () => false); await m.keys.set('KeyW', false); return ok; })();
+  c.ok('Resume after unmuting in the race menu: the context runs and the motors are heard', heard, await read(mp, () => window.__game.sound));
+  // M mutes in the race and on the title alike, and the HUD button follows
+  await m.keys.tap('KeyM');
+  const k1 = await read(mp, () => ({ muted: window.__game.muted, state: window.__game.audio, hud: document.getElementById('b-snd').getAttribute('aria-pressed') }));
+  await read(mp, () => window.__game.showTitle());
+  await m.keys.tap('KeyM');
+  const k2 = await read(mp, () => ({ muted: window.__game.muted, title: document.getElementById('o-sound').getAttribute('aria-pressed'), stored: localStorage.getItem('srgp.muted') }));
+  c.ok('M mutes in the race (suspended, HUD shows muted) and unmutes on the title (toggle shows sound on, stored)', k1.muted && k1.state === 'suspended' && k1.hud === 'false' && !k2.muted && k2.title === 'true' && k2.stored === '0', { k1, k2 });
+  return m;
 }
 
 const SCENARIOS = { tracks, race, controlled, routing, practice, championship, touch, responsive, touchrace, reverse, service, lastchance, stall, queue, autosg, autobay, localslot, online, memory, gfxcost, netbanner, racelength, carsetup, debrief, spectate, qahook, boot, howto, titletype, titlelayout, smoke, audio };

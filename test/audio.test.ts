@@ -128,3 +128,55 @@ describe('Sfx looping voices follow the race screen (#173)', () => {
     }
   });
 });
+
+describe('Sfx muted (#174): silent from creation, suspended while muted, unmuting resumes', () => {
+  it('a context created while muted starts at master gain 0 and suspended; gestures leave it so', () => {
+    const s = new Sfx();
+    s.setMuted(true);
+    s.init();
+    expect(s.levels()!.master).toBe(0);
+    expect(ctx().state).toBe('suspended');
+    s.init(); // another gesture: no wake while muted
+    s.setLive(true); // a race starting: still nothing
+    s.background(false);
+    expect(ctx().state).toBe('suspended');
+    expect(ctx().resumes).toBe(0);
+  });
+
+  it('muting mid-race drops master to 0 and suspends at once; unmuting resumes and restores master', () => {
+    const s = new Sfx();
+    s.init();
+    s.setLive(true);
+    drive(s);
+    s.setMuted(true);
+    expect(s.levels()!.master).toBe(0);
+    expect(ctx().state).toBe('suspended');
+    s.setMuted(false);
+    expect(ctx().state).toBe('running');
+    expect(s.levels()!.master).toBeCloseTo(0.7);
+    drive(s);
+    expect(loops(s).every((g) => g > 0)).toBe(true);
+  });
+
+  it('unmuting off the race screen (title, pause) resumes the context, loops stay quiet until live', () => {
+    const s = new Sfx();
+    s.setMuted(true);
+    s.init();
+    s.setMuted(false);
+    expect(ctx().state).toBe('running');
+    drive(s);
+    expect(loops(s).every((g) => g === 0)).toBe(true);
+  });
+
+  it('one-shots are not scheduled while muted (nothing queued to burst out on unmute)', () => {
+    const s = new Sfx();
+    s.init();
+    const made = vi.spyOn(ctx(), 'createOscillator');
+    s.setMuted(true);
+    s.crash(); s.light(); s.bump(1);
+    expect(made).not.toHaveBeenCalled();
+    s.setMuted(false);
+    s.light();
+    expect(made).toHaveBeenCalledTimes(1);
+  });
+});

@@ -9,6 +9,7 @@ import type { View3D } from './view3d';
 import { Hud, fmt, carLabel, escHtml, type SpecView } from './hud';
 import { Spectator, shouldSpectate } from './spectate';
 import { Sfx, bindPageAudio } from './audio';
+import { createSoundToggle } from './soundPref';
 import { t } from './i18n';
 import * as R from './records';
 import { GhostRecorder, GhostPlayer } from './ghost';
@@ -377,6 +378,7 @@ function setTouchMode(m: TouchMode): void {
 }
 // every menu button counts as the interaction that lets audio start or resume
 overlay.addEventListener('click', () => sfx.init());
+const sound = createSoundToggle(sfx, overlay); // the saved sound choice, applied before any sound; every toggle in sync (#174)
 
 /**
  * iOS Safari, and Chrome by default, lay an on-screen keyboard over the page and shrink only the visual viewport.
@@ -408,6 +410,7 @@ window.addEventListener('keydown', (e) => {
   // auto-repeat is not a press: a key held across a pause stays released until it is pressed again
   if (e.repeat) return;
   sfx.init();
+  if (k === 'KeyM') sound.toggle();
   if (driving() && KEY_HOLDS[k]) input.press(`key:${k}`, KEY_HOLDS[k]);
   if (screen === 'title') {
     if (k === 'Enter' || k === 'Space') startSession('race');
@@ -425,7 +428,6 @@ window.addEventListener('keydown', (e) => {
   if (k === 'KeyC') input.tap('view');
   if (k === 'Equal' || k === 'NumpadAdd') zoomBy(0.8);
   if (k === 'Minus' || k === 'NumpadSubtract') zoomBy(1.25);
-  if (k === 'KeyM') toggleSound();
   if (k === 'Escape') { if (screen === 'netwait') { closeNetWait(); return; } input.tap('pause'); return; }
   // spectating (#135): Previous / Next driver, the standings card (and back); C is the Whole track toggle (toggleView)
   if (spec.active && screen === 'race') {
@@ -462,13 +464,8 @@ hud.el['b-view'].addEventListener('click', () => { sfx.init(); input.tap('view')
 hudButton('b-more', () => hud.setMore(!hud.moreOpen));
 hudButton('b-zin', () => zoomBy(0.8));
 hudButton('b-zout', () => zoomBy(1.25));
-hudButton('b-snd', toggleSound);
+hudButton('b-snd', sound.toggle);
 hud.el['b-pause'].addEventListener('click', () => input.tap('pause'));
-function toggleSound(): void {
-  sfx.setMuted(!sfx.muted);
-  hud.el['b-snd'].textContent = sfx.muted ? '🔇' : '🔊';
-  hud.el['b-snd'].setAttribute('aria-pressed', String(!sfx.muted));
-}
 hudButton('b-ghost', toggleGhost);
 // the spectator panel (#135): mouse, keyboard and touch alike; none of them reaches a car
 hudButton('s-prev', () => specStep(-1));

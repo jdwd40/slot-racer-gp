@@ -572,6 +572,13 @@ small { color: #9ca3af; font-weight: 500; }
    Phone portrait: one circuit at a time in a snap-scrolling strip with Previous / Next and dots, its description on a tap.
    Phone on its side: the logo, circuit and links in a column left of the options, Start Race and the play modes */
 .card.title { width: min(840px, 100%); padding: 18px 24px 12px; }
+/* the sound toggle (#174): a 44 px icon in the top corner of the title and the race menus (48 px by touch), in the card's flow
+   of scrolling, so it never floats over anything when the card scrolls */
+.card:has(> .snd-tog), .card.title { position: relative; }
+.snd-tog { position: absolute; top: 6px; right: 6px; z-index: 2; display: inline-flex; align-items: center; justify-content: center; width: 44px; height: 44px; padding: 0; border: 1px solid rgba(255,255,255,0.16); border-radius: 50%; background: rgba(255,255,255,0.06); color: #f4f4f5; font: inherit; font-size: 20px; line-height: 1; cursor: pointer; }
+.snd-tog[aria-pressed="false"] { border-color: rgba(255,210,63,0.6); }
+.snd-tog:focus-visible { outline: 3px solid #ffd23f; outline-offset: 2px; }
+.touch .snd-tog { width: 48px; height: 48px; }
 /* the length and setup groups share a row on a desktop */
 .card.title .rlen .tab, .card.title .rsetup .tab { padding-left: 10px; padding-right: 10px; }
 .card.title .logo { font-size: 44px; line-height: 1.1; }
@@ -664,6 +671,9 @@ small { color: #9ca3af; font-weight: 500; }
   .card.title .gfx > .lbl2.has-info { display: flex; }
   .card.title .gfx > .has-info > span { margin-bottom: 0; }
   .card.title .gfx > .tabs { margin: 0 0 2px; }
+  /* the logo a touch smaller and the sound toggle (#174) tucked into the corner, so the two never meet at 360 px */
+  .card.title .logo { font-size: 29px; }
+  .card.title .snd-tog { top: 3px; right: 3px; }
 }
 .touch .pick-nav { width: 48px; height: 48px; }
 @media (max-width: 700px), (max-height: 500px) { .touch .card.title .car { width: 48px; } }
@@ -695,4 +705,6 @@ small { color: #9ca3af; font-weight: 500; }
   /* the championship's length and setup line stays off here, as it is with touch everywhere: it would push the row off screen */
   .card.title .t-modes .sub { display: none; }
   .t-links { margin-top: 2px; }
+  /* the sound toggle (#174) sits beside the logo in the left column, clear of the options in the right one */
+  .card.title .snd-tog { position: static; float: right; margin: 0 0 2px 4px; }
 }
