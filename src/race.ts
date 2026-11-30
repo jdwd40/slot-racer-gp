@@ -14,7 +14,7 @@ import { REV, REV_CAP } from './reverse';
 import * as squeeze from './squeeze';
 import { SQUEEZE } from './squeeze';
 import * as recover from './recover';
-import { BrakeChecks, collisionOffence, convertQueuedStop } from './collisionPenalties';
+import { BrakeChecks, collisionOffence, convertQueuedStop, type OffenceCause } from './collisionPenalties';
 
 // No lap count lives here: each Race takes its target from an allowlisted preset (src/raceLength.ts, #132), as `race.targetLaps`.
 // Drive, top speed, drag and grip are not here either: each car has its own setup preset (src/carSetup.ts, #133, Car.setup).
@@ -324,7 +324,7 @@ export type RaceEvent =
   | { type: 'tow'; car: Car }
   /** a stopped car was moved off the racing lane to its own bay (#69): once per recovery, for every client */
   | { type: 'recover'; car: Car }
-  | { type: 'offence'; car: Car; other: Car; n: number; cause: 'rear' | 'cut'; stop: boolean }
+  | { type: 'offence'; car: Car; other: Car; n: number; cause: OffenceCause; stop: boolean }
   | { type: 'served'; car: Car }
   | { type: 'go' }
   | { type: 'light'; n: number };
@@ -1625,7 +1625,7 @@ export class Race {
   }
 
   /** One attributed offence toward the next stop-and-go. */
-  offence(c: Car, other: Car, cause: 'rear' | 'cut'): void {
+  offence(c: Car, other: Car, cause: OffenceCause): void {
     collisionOffence(this, c, other, cause);
   }
 
@@ -1649,7 +1649,7 @@ export class Race {
     if (pushed) return;
     const cutIn = front.change !== null || front.cutT > 0;                 // front moved into our lane just now
     if (cutIn) this.offence(front, rear, 'cut');
-    else if (this.brakeChecks.matches(this, front, rear)) this.pmsg(front, 'msg.brakeCheck', 'warn');
+    else if (this.brakeChecks.matches(this, front, rear)) this.offence(front, rear, 'brake'); // #182: the brake-checker's strike
     else this.offence(rear, front, 'rear');
   }
 

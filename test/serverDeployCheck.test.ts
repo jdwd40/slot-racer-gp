@@ -14,7 +14,7 @@ const BASE = src('2', "'race-core-2026.11.8'");
 describe('server-deploy check (#142)', () => {
   it('reads both constants from the real protocol.ts', () => {
     const real = readFileSync('src/net/protocol.ts', 'utf8');
-    expect(versionsOf(real)).toEqual({ protocol: '2', rules: "'race-core-2026.11.9'" });
+    expect(versionsOf(real)).toEqual({ protocol: '2', rules: "'race-core-2026.11.10'" });
     expect(versionsOf('')).toEqual({ protocol: null, rules: null });
   });
 
