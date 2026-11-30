@@ -4,7 +4,7 @@ import { describe, it, expect, beforeEach, afterEach } from 'vitest';
 import * as T from '../src/track';
 import { Race, Car, PEN } from '../src/race';
 import { LAPS } from './helpers';
-import { fresh, place, park, stepEvents, offences, msgs, seedRandom, crossLine, UP, DT, all, me } from './helpers';
+import { fresh, place, park, stepEvents, offences, msgs, seedRandom, crossLine, UP, DT, NONE, all, me } from './helpers';
 
 beforeEach(() => seedRandom(7));
 afterEach(() => { vi.restoreAllMocks(); });
@@ -143,36 +143,76 @@ describe('attribution', () => {
   });
 });
 
-describe('possible brake-checks', () => {
-  function brakingContact(kind: 'straight' | 'corner' | 'traffic' | 'closing') {
-    const r = fresh();
-    const [front, rear, traffic] = r.cars;
-    r.cars.length = kind === 'traffic' ? 3 : 2;
-    front.human = true; rear.human = true;
-    const straight = r.T.SEGS[6]; // Clubman Park's back straight
-    const position = kind === 'corner' ? straight.s0 + straight.len - 4 : straight.s0 + 5;
+describe('brake-checks (#182)', () => {
+  /** One braking contact on Clubman Park's back straight; pass a previous run to repeat it with the same race and cars. */
+  function brakingContact(kind: 'straight' | 'corner' | 'traffic' | 'closing', reuse?: { r: Race; front: Car; rear: Car }) {
+    const r = reuse?.r ?? fresh();
+    const [front, rear, traffic] = reuse ? [reuse.front, reuse.rear, r.cars[2]] : r.cars;
+    if (!reuse) { r.cars.length = kind === 'traffic' ? 3 : 2; front.human = true; rear.human = true; }
+    const straight = r.T.SEGS[6];
+    const position = (kind === 'corner' ? straight.s0 + straight.len - 4 : straight.s0 + 5);
     place(front, position, 1, 14);
     place(rear, position - r.T.CAR_LEN - 0.7, 1, kind === 'closing' ? 18 : 14);
     if (kind === 'traffic') { place(traffic, position + 6, 1, 7); traffic.human = true; }
-    rear.offences = 2;
+    r.events.length = 0;
     for (let i = 0; i < 36 && !r.events.some((e) => e.type === 'bump'); i++) {
       r.update(DT, { [front.id]: { up: false, down: true }, [rear.id]: UP });
     }
-    return { r, front, rear };
+    const events = [...r.events];
+    // pull the cars apart so the next contact is a fresh incident
+    place(rear, front.u - 12, 1, 0); front.v = 0; stepEvents(r, 2, NONE);
+    return { r, front, rear, events };
   }
 
-  it('privately warns the lead driver and protects the follower from a third strike', () => {
-    const { r, front, rear } = brakingContact('straight');
-    expect(r.events.some((e) => e.type === 'bump')).toBe(true);
-    expect(r.events.filter((e) => e.type === 'msg' && e.text === 'msg.brakeCheck')).toMatchObject([{ to: front.id }]);
-    expect(offences(r.events)).toHaveLength(0);
-    expect(rear).toMatchObject({ offences: 2, sgOwed: 0, lapValid: false });
+  it('gives the brake-checker a strike, never the follower', () => {
+    const first = brakingContact('straight');
+    first.rear.offences = 2;
+    const { front, rear, events } = brakingContact('straight', first);
+    expect(events.some((e) => e.type === 'bump')).toBe(true);
+    expect(offences(events)).toEqual([expect.objectContaining({ car: front, other: rear, cause: 'brake', n: 2, stop: false })]);
+    expect(rear).toMatchObject({ offences: 2, sgOwed: 0 });
+  });
+
+  it('warns on the first two brake checks and awards a stop-and-go on the third', () => {
+    const run = brakingContact('straight');
+    const o = [offences(run.events)];
+    for (let i = 0; i < 2; i++) o.push(offences(brakingContact('straight', run).events));
+    const { front, rear } = run;
+    expect(o).toEqual([1, 2, 3].map((n) => [expect.objectContaining({ car: front, other: rear, cause: 'brake', n, stop: n === 3 })]));
+    expect(front.sgOwed).toBe(PEN.stopSeconds);
+    expect(front.offences).toBe(0);
+    expect(rear).toMatchObject({ offences: 0, sgOwed: 0, timePen: 0 });
+  });
+
+  it('a fourth brake check while the stop is owed adds nothing', () => {
+    const run = brakingContact('straight');
+    for (let i = 0; i < 2; i++) brakingContact('straight', run);
+    expect(run.front.sgOwed).toBe(PEN.stopSeconds);
+    const { events } = brakingContact('straight', run);
+    expect(events.some((e) => e.type === 'bump')).toBe(true);
+    expect(offences(events)).toHaveLength(0);
+    expect(run.front).toMatchObject({ sgOwed: PEN.stopSeconds, offences: 0, timePen: 0 });
+    expect(run.rear).toMatchObject({ offences: 0, sgOwed: 0 });
+  });
+
+  it('a third brake check after the last usable entrance becomes the time penalty', () => {
+    const run = brakingContact('straight');
+    run.front.offences = 2;
+    // circuit-1's back straight is before every entrance, so place the award beyond the final one directly
+    vi.spyOn(run.r, 'firstReachableAppr').mockReturnValue(run.r.targetLaps + 1);
+    const { front, rear, events } = brakingContact('straight', run);
+    expect(offences(events)).toEqual([expect.objectContaining({ car: front, cause: 'brake', n: 3, stop: true })]);
+    expect(front).toMatchObject({ sgOwed: 0, timePen: PEN.timeSeconds, offences: 0 });
+    expect(msgs(events)).toContain('msg.sgTimeLate');
+    expect(rear).toMatchObject({ offences: 0, timePen: 0 });
   });
 
   it.each(['corner', 'traffic', 'closing'] as const)('uses ordinary rear-end judging with %s', (kind) => {
-    const { r, rear } = brakingContact(kind);
-    expect(msgs(r.events)).not.toContain('msg.brakeCheck');
-    expect(offences(r.events)[0]).toMatchObject({ car: rear, n: 3, stop: true });
+    const first = brakingContact(kind);
+    first.rear.offences = 2;
+    const { rear, front, events } = brakingContact(kind, first);
+    expect(offences(events)).toEqual([expect.objectContaining({ car: rear, cause: 'rear', n: 3, stop: true })]);
+    expect(front.offences).toBe(0);
   });
 });
 

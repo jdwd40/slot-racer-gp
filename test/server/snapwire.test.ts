@@ -470,7 +470,9 @@ describe('the room server streams v2 states', () => {
     // instead of the accelerated run-on. `runon` forces the old pacing: it still gives every pinned digest byte for byte, and
     // the envelope at wall-clock pace differs from it in exactly one field, the wall time it was finished at (times.finishedAt):
     // the classification, laps, debriefs, race time and ticks are the same. Rules 11.9 change collision penalties,
-    // so the fixture has new result digests and a new tick count for both pacing paths.
+    // so the fixture has new result digests and a new tick count for both pacing paths. Rules 11.10 (#182) count brake checks
+    // as offences; no seat here ever holds Brake, so only the version string inside the envelope changes the digests
+    // (with 11.9 in place and #182's race core the 11.9 digests still result; 288f1343…3e8 before).
     const run = (pace: 'auto' | 'runon' = 'runon') => {
       const h = harness({}, 4242);
       const peers = [new FakePeer(), new FakePeer()];
@@ -510,9 +512,9 @@ describe('the room server streams v2 states', () => {
     expect(b).toEqual(a);
     const { env: envA, ...pinA } = a;
     expect(pinA).toEqual({
-      digest: '288f1343bb217785c4938132f23a1165dce2defdd9e60939f845b0bb94c173e8', outcome: 'completed', ticks: 16192,
-      withoutDebrief: '4f3a55ff6ae638d07263c295b2041e8a7d3c57b886da34aa2fd4befb528bf890',
-      withoutLength: 'e0d1e5a7856861631c4e5ea7410087bfe8c353efe2153da3a6858f313710a52d',
+      digest: 'dfaf1764dd8f8c5bf38dbe3dc9894934fc3f81d280b2b929b97e0f7553e5e0be', outcome: 'completed', ticks: 16192,
+      withoutDebrief: '8050973aa8339b5796c44fbfe5ced2c5d888cf7373afb656d5f3f01a406107e7',
+      withoutLength: '0efa9930beeb0829b8393f82ea411bb205a446c829966973979ddfc243b83fa0',
     });
     // #135: the same race at wall-clock pace (both finishers connected): only the finish wall time moves, and later
     const { env: envL, ...pinL } = run('auto');
@@ -521,7 +523,7 @@ describe('the room server streams v2 states', () => {
     expect(restL).toEqual(restA);
     expect(Date.parse(atL)).toBeGreaterThan(Date.parse(atA));
     expect(pinL.ticks).toBe(16192);
-    expect(pinL.digest).toBe('064d50efd95cc59f117959801f24b694784943fcf1c04fe024abcda1fc50e864');
+    expect(pinL.digest).toBe('1466f6a5d7106e16403040f023932031ae9b1c8ed1810f9e2b0eb2ef4112cada');
   });
 });
 

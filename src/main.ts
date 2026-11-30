@@ -555,7 +555,7 @@ function handle(e: RaceEvent): void {
     case 'switch': if (isMe(e.car) || dist2(e.car) < 200) sfx.click(); break;
     case 'offence': {
       if (!isMe(e.car)) { if (e.stop && e.car.sgOwed > 0) hud.toast(t('pen.otherStop', { name: e.car.name }), 'info'); break; }
-      const reason = t(e.cause === 'cut' ? 'pen.reasonCut' : 'pen.reasonRear', { name: carLabel(e.other, localId) });
+      const reason = t(e.cause === 'cut' ? 'pen.reasonCut' : e.cause === 'brake' ? 'pen.reasonBrake' : 'pen.reasonRear', { name: carLabel(e.other, localId) });
       if (e.n === 1) { hud.toast(t('pen.warn1', { reason }), 'warn'); sfx.beep(); }
       else if (e.n === 2) { hud.toast(t('pen.warn2', { reason }), 'bad'); hud.goFlash(t('pen.flashFinal')); sfx.bad(); }
       else if (e.stop && e.car.sgOwed > 0) {

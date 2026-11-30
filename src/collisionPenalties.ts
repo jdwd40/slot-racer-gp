@@ -64,7 +64,13 @@ function timePenalty(r: Race, c: Car, message: string): void {
   r.pmsg(c, message, 'bad', { n: PEN.timeSeconds });
 }
 
-export function collisionOffence(r: Race, c: Car, other: Car, cause: 'rear' | 'cut'): void {
+/**
+ * What an offence was for: `rear` the car behind ran into `other`, `cut` it changed lanes into `other`, `brake` it brake-checked
+ * `other` (#182, rules race-core-2026.11.10). All three share one strike count: two warnings, then a stop-and-go.
+ */
+export type OffenceCause = 'rear' | 'cut' | 'brake';
+
+export function collisionOffence(r: Race, c: Car, other: Car, cause: OffenceCause): void {
   if (c.status !== 'running' || c.finished || c.sgOwed > 0) return;
   const n = ++c.offences;
   if (n < 3) { r.emit({ type: 'offence', car: c, other, n, cause, stop: false }); return; }
