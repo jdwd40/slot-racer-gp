@@ -243,6 +243,8 @@
     { "id": "ctl.zoomIn", "text": "Zoom in" },
     { "id": "ctl.zoomOut", "text": "Zoom out" },
     { "id": "ctl.sound", "text": "Sound" },
+    { "id": "ctl.soundKey", "text": "Sound on / off (M)" },
+    { "id": "ctl.mute", "text": "Sound on / off" },
     { "id": "ctl.ghostShort", "text": "Ghost" },
     { "id": "ctl.defer", "text": "Defer the pit visit to next lap (once, never on the final lap) — it then becomes compulsory" },
     { "id": "how.open", "text": "How to play" },

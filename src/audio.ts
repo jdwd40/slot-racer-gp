@@ -31,13 +31,14 @@ export class Sfx {
 
   /** Create the context, or resume it: always called from a user gesture, which iOS Safari needs to (re)start audio. */
   init(): void {
-    if (this.ctx) { this.wake(true); return; }
+    // muted (#174): no gesture wakes the context; unmuting does (setMuted)
+    if (this.ctx) { if (!this.muted) this.wake(true); return; }
     const AC = window.AudioContext || (window as unknown as { webkitAudioContext: typeof AudioContext }).webkitAudioContext;
     const ctx = new AC();
     this.ctx = ctx;
     const comp = ctx.createDynamicsCompressor();
     comp.connect(ctx.destination);
-    this.master = ctx.createGain(); this.master.gain.value = 0.7; this.master.connect(comp);
+    this.master = ctx.createGain(); this.master.gain.value = this.muted ? 0 : 0.7; this.master.connect(comp);
     const len = ctx.sampleRate * 2;
     this.noiseBuf = ctx.createBuffer(1, len, ctx.sampleRate);
     const d = this.noiseBuf.getChannelData(0);
@@ -63,13 +64,28 @@ export class Sfx {
     this.refuel = { g: rg };
     const cr = this.loopNoise(); const cf = ctx.createBiquadFilter(); cf.type = 'bandpass'; cf.frequency.value = 900; cf.Q.value = 0.6;
     this.crowd = ctx.createGain(); this.crowd.gain.value = this.live ? this.crowdWant : 0; cr.connect(cf); cf.connect(this.crowd); this.crowd.connect(this.master);
+    if (this.muted) ctx.suspend().catch(() => { /* already suspended */ });
   }
 
   loopNoise(): AudioBufferSourceNode {
     const s = this.ctx!.createBufferSource(); s.buffer = this.noiseBuf; s.loop = true; s.loopStart = Math.random(); s.start(0, Math.random()); return s;
   }
 
-  setMuted(m: boolean): void { this.muted = m; if (this.ctx) this.master.gain.setTargetAtTime(m ? 0 : 0.7, this.ctx.currentTime, 0.05); if (!m && this.live) this.wake(); }
+  /**
+   * Sound off or on (#174, the player's choice, remembered by src/soundPref.ts). Muted is silent at once: master gain 0 and
+   * the context suspended (no battery spent on an inaudible graph), and one-shots are not scheduled. Unmuting is always a
+   * gesture (a toggle or M), so it resumes the context, and the loops sound again if a race is live.
+   */
+  setMuted(m: boolean): void {
+    this.muted = m;
+    const c = this.ctx;
+    if (!c) return;
+    const g = this.master.gain;
+    g.cancelScheduledValues(c.currentTime);
+    if (m) { g.value = 0; if (c.state === 'running') c.suspend().catch(() => { /* already going */ }); return; }
+    g.setTargetAtTime(0.7, c.currentTime, 0.05);
+    this.wake(true);
+  }
 
   /** Resume a context that is not running: from a gesture (`force`), or only when a race is live and sound is on. */
   private wake(force = false): void {
@@ -134,7 +150,7 @@ export class Sfx {
   crowdLevel(x: number): void { this.crowdWant = x; if (this.ctx && this.live) this.crowd.gain.setTargetAtTime(x, this.ctx.currentTime, 0.4); }
 
   burst(dur: number, freq: number, q: number, vol: number, sweepTo?: number): void {
-    if (!this.ctx) return;
+    if (!this.ctx || this.muted) return;
     const ctx = this.ctx, t = ctx.currentTime;
     const s = ctx.createBufferSource(); s.buffer = this.noiseBuf; s.start(t, Math.random());
     const f = ctx.createBiquadFilter(); f.type = 'bandpass'; f.frequency.setValueAtTime(freq, t); f.Q.value = q;
@@ -143,7 +159,7 @@ export class Sfx {
     s.connect(f); f.connect(g); g.connect(this.master); s.stop(t + dur + 0.05);
   }
   tone(freq: number, dur: number, vol: number, type: OscillatorType = 'sine', slideTo?: number): void {
-    if (!this.ctx) return;
+    if (!this.ctx || this.muted) return;
     const ctx = this.ctx, t = ctx.currentTime;
     const o = ctx.createOscillator(); o.type = type; o.frequency.setValueAtTime(freq, t);
     if (slideTo) o.frequency.exponentialRampToValueAtTime(slideTo, t + dur);

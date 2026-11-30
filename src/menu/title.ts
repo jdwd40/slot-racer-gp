@@ -14,6 +14,7 @@ import type { AutoQuality } from '../autoQuality';
 import type { Sfx } from '../audio';
 import { carName, colorDot, controlsHtml, howToButtonHtml, lengthRadiosHtml, lengthTag, setupRadiosHtml, setupTag, tipHtml, tipToggleHtml, titleOpen, trackSvg } from './controls';
 import type { Mode, Screen } from './types';
+import { soundButtonHtml } from '../soundPref';
 /** pre-race lineup: the three rivals and their driving styles */
 function lineupHtml(): string {
   return `<div class="lineup">${DRIVERS.slice(1).map((d, i) => `<div class="rival">${colorDot(d.color)}<div><b>${d.name}</b><em>${t(`persona.${d.persona}.name`)}</em>${tipHtml('rivals', `<span class="blurb">${t(`persona.${d.persona}.desc`)}</span>`, 'span', i)}</div></div>`).join('')}</div>`;
@@ -186,6 +187,7 @@ export function createTitle(hub: TitleDeps) {
     overlay.innerHTML = `<div class="card title${trackDescOpen ? ' desc-open' : ''}">
       <div class="t-side">
         <div class="t-head">
+          ${soundButtonHtml()}
           <div class="logo">${t('title.name')}</div>
           <div class="tag">${t('title.tag')}</div>
           <p id="o-goal">${t('title.goalShort', { n: raceLength(hub.raceLen).laps })}</p>
@@ -273,6 +275,7 @@ export function createTitle(hub: TitleDeps) {
     overlay.className = 'overlay show';
     const title = hub.mode === 'practice' ? t('prac.title') : hub.mode === 'champ' && hub.champ ? t('champ.round', { n: hub.champ.rounds.length + 1, m: R.CHAMP_TRACKS.length }) : t('pause.title');
     overlay.innerHTML = `<div class="card">
+      ${soundButtonHtml()}
       <h2>${title}</h2>
       ${hub.mode === 'practice' ? `<p>${t('prac.hint')}</p>` : ''}
       ${controlsHtml()}

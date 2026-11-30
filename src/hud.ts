@@ -95,7 +95,7 @@ export class Hud {
           <button id="b-zout" class="btn sq" title="-" aria-label="${t('ctl.zoomOut')}">−</button>
           <button id="b-zin" class="btn sq" title="+" aria-label="${t('ctl.zoomIn')}">+</button>
           <button id="b-ghost" class="btn sq" title="G" aria-label="${t('ctl.ghostShort')}" aria-pressed="true">👻</button>
-          <button id="b-snd" class="btn sq" title="M" aria-label="${t('ctl.sound')}" aria-pressed="true">🔊</button>
+          <button id="b-snd" class="btn sq" data-snd title="M" aria-label="${t('ctl.sound')}" aria-pressed="true">🔊</button>
         </div>
         <button id="b-pause" class="btn sq" title="Esc" aria-label="${t('ctl.pause')}">${PAUSE_ICON}</button>
         <button id="t-pause" class="btn sq touch-only" tabindex="-1" data-tap="pause" aria-label="${t('ctl.pause')}">${PAUSE_ICON}</button>

@@ -24,6 +24,7 @@ export function keysHtml(cls: string): string {
     ${row('<kbd>Esc</kbd>', 'ctl.pause')}
     ${row('<kbd>R</kbd>', 'ctl.restart')}
     ${row('<kbd>G</kbd>', 'ctl.ghost')}
+    ${row('<kbd>M</kbd>', 'ctl.mute')}
   </div>`;
 }
 
