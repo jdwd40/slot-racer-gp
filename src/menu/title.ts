@@ -168,7 +168,7 @@ export function createTitle(hub: TitleDeps) {
   /**
    * Start Race and Race Online side by side (#179). A first-time player found Online as a text link under everything, so with
    * online play offered the online button is the larger, filled one and the local Start Race the smaller, outlined one, each
-   * with a line saying what it is (local and not recorded; other players, results recorded). While the health check is still
+   * with a plain line saying what it is (#186: the AI, offline, results kept on this device; people or the AI, results saved online). While the health check is still
    * running the online button waits, disabled; with online off, unavailable, outdated or behind it is left out (the notice
    * under the links says why, with Retry or Reload as before) and Start Race fills the row. A narrow phone shows the shorter
    * note of each (style.css), so neither is ever cut off.

@@ -594,7 +594,8 @@ small { color: #9ca3af; font-weight: 500; }
 .card.title .track { width: auto; min-width: 0; padding: 6px 4px 8px; gap: 2px; }
 .card.title .track svg { width: 100%; max-width: 132px; height: auto; }
 .tname { display: flex; flex-direction: column; align-items: center; min-width: 0; line-height: 1.2; }
-.tname b { overflow-wrap: anywhere; }
+/* a circuit name wraps only between its words, never inside one (#186: "Clubma / n Park" on a phone on its side) */
+.tname b { overflow-wrap: normal; word-break: normal; hyphens: manual; }
 .dots { display: none; justify-content: center; gap: 8px; margin: 6px 0 0; }
 .dots i { width: 8px; height: 8px; border-radius: 50%; background: rgba(255,255,255,0.25); }
 .dots i.sel { background: #ffd23f; }
@@ -613,7 +614,7 @@ small { color: #9ca3af; font-weight: 500; }
 .card.title .cars { flex-wrap: nowrap; }
 .t-go { max-width: 560px; margin: 14px auto 0; }
 /* Start Race and Race Online side by side (#179): Online, the larger and the filled one, beside an outlined local Start Race,
-   each with a one-line note in the style of the section labels (12 px uppercase) saying what it is. Start alone (online off,
+   each with a plain note in 16 px body text (#186) saying what it is, wrapping onto a second line rather than being cut off. Start alone (online off,
    unavailable or outdated: .solo) fills the row, filled as before. The two never wrap: on the narrowest phone they share the
    width about 1 : 1.4, so both are always in the same row straight under the options */
 .t-play { display: flex; align-items: stretch; gap: 10px; }
@@ -621,12 +622,12 @@ small { color: #9ca3af; font-weight: 500; }
 .card.title .go-local { flex: 1 1 0; font-size: 18px; background: rgba(255,210,63,0.1); color: #ffd23f; box-shadow: inset 0 0 0 2px rgba(255,210,63,0.65); }
 .card.title .go-online { flex: 1.4 1 0; font-size: 22px; }
 .card.title .t-play.solo .go-local { font-size: 20px; background: linear-gradient(180deg, #ffd23f, #f59e0b); color: #1a1205; box-shadow: 0 4px 0 #b45309; }
-.cta .note { font-size: 12px; font-weight: 700; letter-spacing: 0.6px; text-transform: uppercase; white-space: nowrap; }
+.cta .note { font-size: 16px; font-weight: 600; line-height: 1.2; text-wrap: balance; }
 .card.title .go-local .note { color: #fde68a; opacity: 0.85; }
 .card.title .go-online .note, .card.title .t-play.solo .go-local .note { color: #1a1205; opacity: 0.75; }
 .card.title .go-online:disabled { cursor: progress; filter: saturate(0.35) brightness(0.8); }
 .n-short { display: none; }
-/* a narrow phone (under 430 px the local button is too narrow for "Local · not recorded"): each note's shorter wording */
+/* a narrow phone (under 430 px the local button is too narrow for the full note): each note's shorter wording */
 @media (max-width: 430px) {
   .t-play:not(.solo) .n-long { display: none; }
   .t-play:not(.solo) .n-short { display: inline; }
@@ -654,6 +655,8 @@ small { color: #9ca3af; font-weight: 500; }
   .card.title { padding: 12px 12px 8px; }
   .card.title .logo { font-size: 32px; }
   .card.title .tag { margin-bottom: 0; }
+  /* #186: no text under 16 px on a phone, the uppercase section labels, the tag line and the rivals' styles included */
+  .card.title .lbl2, .card.title .tag, .card.title .rival em { font-size: 16px; letter-spacing: 1px; }
   /* the laps line is on the chosen length's button and the rivals are named below (#179: room to breathe on a phone) */
   .card.title #o-goal { display: none; }
   .card.title .picker { margin-top: 8px; }
@@ -682,7 +685,6 @@ small { color: #9ca3af; font-weight: 500; }
   .card.title .go-local { font-size: 17px; }
   .card.title .go-online { font-size: 20px; }
   .card.title .t-play.solo .go-local { font-size: 19px; }
-  .cta .note { letter-spacing: 0.3px; }
   .t-modes { gap: 8px; margin-top: 8px; }
   .t-links { margin-top: 4px; }
   .card.title .linkbtn { padding: 10px 7px; }
@@ -712,10 +714,9 @@ small { color: #9ca3af; font-weight: 500; }
   .t-more { grid-area: more; }
   .card.title .logo { font-size: 26px; }
   .card.title { padding-top: 8px; }
-  .card.title .lbl2, .card.title .gfx > .has-info > span { margin-bottom: 2px; line-height: 14px; }
+  .card.title .lbl2, .card.title .gfx > .has-info > span { margin-bottom: 2px; line-height: 18px; }
   /* the chosen length is on its button, so the goal line gives its height to the links */
   .card.title #o-goal { display: none; }
-  .card.title .tag { letter-spacing: 1.5px; }
   .card.title .track { flex-direction: column; gap: 0; padding: 2px 4px 4px; }
   .card.title .track svg { width: 100px; max-width: 100%; }
   .tname { align-items: center; text-align: center; }
@@ -734,4 +735,17 @@ small { color: #9ca3af; font-weight: 500; }
   .t-links { margin-top: 2px; }
   /* the sound toggle (#174) sits beside the logo in the left column, clear of the options in the right one */
   .card.title .snd-tog { position: static; float: right; margin: 0 0 2px 4px; }
+}
+/* the narrowest phones on their side (an iPhone SE at 568x320): Previous and Next go under the circuit, either side of the
+   dots, so the card has the whole column and a long name ("Workshop Crossing") wraps between its words rather than inside
+   one (#186) */
+@media (max-height: 500px) and (orientation: landscape) and (max-width: 600px) {
+  .card.title .picker { display: grid; grid-template-columns: auto minmax(0, 1fr) auto; grid-template-areas: "lbl lbl lbl" "strip strip strip" "prev dots next" "desc desc desc"; align-items: center; column-gap: 4px; }
+  .card.title .picker > .lbl2 { grid-area: lbl; }
+  .card.title .pick-row { display: contents; }
+  #o-track-prev { grid-area: prev; }
+  #o-track-next { grid-area: next; }
+  .card.title .tracks { grid-area: strip; }
+  .card.title .dots { grid-area: dots; margin: 0; }
+  .card.title .track-desc { grid-area: desc; }
 }
