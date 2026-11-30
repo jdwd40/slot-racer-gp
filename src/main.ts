@@ -654,12 +654,12 @@ const netName = (): string => { try { return localStorage.getItem(NAME_KEY) ?? '
 const netLivery = (): LiveryId => { let v: string | null = null; try { v = localStorage.getItem(NLIV_KEY); } catch { /* ignore */ } return NET_LIVERIES.find((l) => l.id === v)?.id ?? LOCAL_TO_NET[carId] ?? 'yellow'; };
 const seatStore = (): Storage | null => { try { return window.sessionStorage; } catch { return null; } };
 
-/** The title's online links (#153): Online, Rejoin a held seat and Sign in (or the driver's profile), among the text links. */
+/** The title's online links (#153): Rejoin a held seat and Sign in (or the driver's profile), among the text links. */
 function onlineLinksHtml(): string {
   if (online.state !== 'available') return '';
   const seat = loadSeat(seatStore());
-  // its note is folded in with the local one, behind "Local or online?" on the title (#152)
-  return `<button class="linkbtn" id="o-online">${t('net.online')}</button>${seat ? `<button class="linkbtn" id="o-rejoin">${t('net.rejoin', { code: esc(seat.code) })}</button>` : ''}${accountEntryHtml()}`;
+  // Online itself is the big button beside Start Race (#179, src/menu/title.ts), no longer a text link here
+  return `${seat ? `<button class="linkbtn" id="o-rejoin">${t('net.rejoin', { code: esc(seat.code) })}</button>` : ''}${accountEntryHtml()}`;
 }
 /** Under the title's links: why online play is not offered, with Reload or Retry where one helps. */
 function onlineNoticeHtml(): string {

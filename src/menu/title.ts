@@ -165,6 +165,23 @@ export function createTitle(hub: TitleDeps) {
     }, { passive: true });
   }
 
+  /**
+   * Start Race and Race Online side by side (#179). A first-time player found Online as a text link under everything, so with
+   * online play offered the online button is the larger, filled one and the local Start Race the smaller, outlined one, each
+   * with a line saying what it is (local and not recorded; other players, results recorded). While the health check is still
+   * running the online button waits, disabled; with online off, unavailable, outdated or behind it is left out (the notice
+   * under the links says why, with Retry or Reload as before) and Start Race fills the row. A narrow phone shows the shorter
+   * note of each (style.css), so neither is ever cut off.
+   */
+  function playHtml(): string {
+    const st = hub.online.state;
+    const go = (id: string, cls: string, label: string, note: string, attrs = ''): string => `<button class="cta ${cls}" id="${id}"${attrs}><span class="go-lbl">${label}</span><span class="note">${note}</span></button>`;
+    const both = (long: string, short: string): string => `<span class="n-long">${long}</span><span class="n-short">${short}</span>`;
+    const online = st === 'available' ? go('o-online', 'go-online', t('title.online'), both(t('title.onlineNote'), t('title.onlineNoteShort')))
+      : st === 'checking' ? go('o-online', 'go-online', t('title.online'), t('title.onlineChecking'), ' disabled aria-busy="true"') : '';
+    return `<div class="t-play${online ? '' : ' solo'}">${go('o-start', 'go-local', t('title.start'), both(t('title.startNote'), t('title.startNoteShort')))}${online}</div>`;
+  }
+
   function showTitle(): void {
     enter('title');
     hub.camMode = 'full';
@@ -181,8 +198,9 @@ export function createTitle(hub: TitleDeps) {
     if (autoQuality.undoTarget(hub.preset) && !autoNoteShown) { autoNoteShown = true; autoOpened = true; titleOpen.add('settings'); }
     // #152: body copy is 16 px and every control 44 px; the notes, the setup description, the rival blurbs, the play-mode notes
     // and the graphics / touch settings are folded behind a toggle each (one tap), still all on the card.
-    // #153: mobile first, in the order a player needs: the circuit, the race options, Start Race (full width, never under
-    // anything), Practice and Championship, then text links for the rest. No row of it is sticky, so nothing can cover Start.
+    // #153: mobile first, in the order a player needs: the circuit, the race options, Start Race and Race Online side by side
+    // (#179: full width together, never under anything), Practice and Championship, then text links for the rest. No row of
+    // it is sticky, so nothing can cover Start or Online.
     // A phone on its side puts the logo, circuit and links in a column left of the options and Start (style.css)
     overlay.innerHTML = `<div class="card title${trackDescOpen ? ' desc-open' : ''}">
       <div class="t-side">
@@ -204,7 +222,7 @@ export function createTitle(hub: TitleDeps) {
           </div>
         </div>
         <div class="t-go">
-          <button class="cta" id="o-start">${t('title.start')}</button>
+          ${playHtml()}
           <div class="t-modes">
             <button class="cta alt" id="o-practice">${t('title.practice')}</button>
             ${champBtns}

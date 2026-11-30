@@ -2019,10 +2019,19 @@ async function responsive(run, c) {
       await frames(page, 2);
       const m = await read(page, measureMenu);
       c.ok(`Menu ${name} at ${w}x${h}: no sideways overflow, every control reachable and 44 px or more`, menuOk(m), { ...m, label });
+      if (name === 'title') {
+        // #179: Start Race and Race Online side by side, both whole on screen and on top with the card unscrolled, 48 px by touch
+        const g = await read(page, () => ['o-start', 'o-online'].map((id) => { const e = document.getElementById(id), b = e?.getBoundingClientRect(); return e ? { id, w: Math.round(b.width), h: Math.round(b.height), y: Math.round(b.y), inView: b.y >= 0 && b.bottom <= innerHeight + 0.5 && b.x >= 0 && b.right <= innerWidth + 0.5, top: document.elementFromPoint(b.x + b.width / 2, b.y + b.height / 2)?.closest('button')?.id ?? null } : { id, missing: true }; }));
+        c.ok(`Title at ${w}x${h}: Start Race and Race Online side by side, whole on screen unscrolled and on top, 48 px or more`, g.every((x) => !x.missing && x.inView && x.top === x.id && x.w >= 48 && x.h >= 48) && g[0].y === g[1].y && g[1].w > g[0].w, g);
+      }
       if (name === 'title' || name === 'results') await shot(page, `${name}-${w}x${h}`);
     }
   };
+  // the title as a player with online play sees it (#179: the Race Online button), then back to the build's own state
+  const wasOnline = await read(page, () => window.__game.online);
+  await read(page, (st) => window.__game.qaOnline(st), QA_ONLINE);
   await menus('title');
+  await read(page, (st) => window.__game.qaOnline(st), wasOnline);
   await size(page, 360, 640);
   await page.locator('#o-boards').tap();
   await waitFor(page, () => window.__game.screen === 'boards');
@@ -3147,7 +3156,7 @@ async function smoke(run, c) {
   await waitFor(page, () => window.__game && window.__game.screen === 'title');
   const title = await read(page, () => {
     const start = document.querySelector('.card.title #o-start'), r = start?.getBoundingClientRect();
-    return { hook: window.__game.hook, screen: window.__game.screen, start: !!start, label: start?.textContent.trim() ?? '', onScreen: !!r && r.width > 0 && r.height > 0 && r.top >= 0 && r.bottom <= innerHeight, ms: 0 };
+    return { hook: window.__game.hook, screen: window.__game.screen, start: !!start, label: (start?.querySelector('.go-lbl') ?? start)?.textContent.trim() ?? '', onScreen: !!r && r.width > 0 && r.height > 0 && r.top >= 0 && r.bottom <= innerHeight, ms: 0 };
   });
   title.ms = Date.now() - t0;
   c.ok('The production build opened without ?qa=1 reaches the title (minimal __game only)', title.screen === 'title' && ['minimal', 'build'].includes(title.hook), title);
@@ -4040,7 +4049,7 @@ const HOW_FACTS = ['how.drive.throttle', 'how.drive.brake', 'how.drive.lane', 'h
  * <small>, and every visible control's box. Also where Start Race is with the card unscrolled.
  */
 function measureTitleType() {
-  const LABELS = '.lbl2, .tag, .how-sec h3, .rival em';
+  const LABELS = '.lbl2, .tag, .how-sec h3, .rival em, .cta .note';   // (.cta .note: the line under Start Race and Race Online, #179)
   const roots = [document.querySelector('.overlay.show .card.title'), document.getElementById('howto')].filter((e) => e && e.getClientRects().length);
   const shown = (e) => e.getClientRects().length > 0 && getComputedStyle(e).visibility !== 'hidden';
   const words = (s) => s.split(/\s+/).filter((x) => /[\p{L}\p{N}]/u.test(x)).length;
@@ -4172,7 +4181,7 @@ function measureTitleLayout() {
     if (!e || !e.getClientRects().length) continue;
     const r = rect(e);
     const top = document.elementFromPoint(r.x + r.w / 2, r.y + r.h / 2)?.closest('button')?.id ?? null;
-    acts[id] = { ...r, onScreen: r.x >= 0 && r.y >= 0 && r.r <= innerWidth + 0.5 && r.b <= innerHeight + 0.5 && r.y >= cr.y - 0.5 && r.b <= cr.y + card.clientHeight + 0.5, top };
+    acts[id] = { ...r, onScreen: r.x >= 0 && r.y >= 0 && r.r <= innerWidth + 0.5 && r.b <= innerHeight + 0.5 && r.y >= cr.y - 0.5 && r.b <= cr.y + card.clientHeight + 0.5, top, font: parseFloat(getComputedStyle(e).fontSize), disabled: e.disabled };
   }
   const opts = [...card.querySelectorAll('[data-rlen], [data-rsetup], .car, #o-ini')].filter((e) => e.getClientRects().length).map((e) => ({ id: e.id || e.dataset.rlen || e.dataset.rsetup || e.dataset.car, ...rect(e) }));
   const overlaps = [];
@@ -4200,7 +4209,8 @@ const QA_ONLINE = { state: 'available', version: 'qa', wsUrl: 'ws://127.0.0.1:9/
 
 /**
  * #153: the mobile-first title. At every size in TITLE_VIEWS, by touch and by mouse, with a championship in progress (Continue
- * and New) and the online links shown: Start Race wholly on screen and on top with the card unscrolled; on a phone on its side
+ * and New) and online play offered: Start Race and Race Online side by side (#179), both wholly on screen and on top with the
+ * card unscrolled and Online the larger (alone, or disabled while the check runs, when online play is not offered); on a phone on its side
  * Start, Practice, Championship, Leaderboards, Online and Sign in each on top where a finger lands and overlapping neither each
  * other nor the race options; nothing on the title sticky. The circuit picker: one circuit at a time on a phone with Previous /
  * Next, dots and the description on a tap of the card, five in one row with the description on a desktop; every circuit still
@@ -4220,7 +4230,7 @@ async function titlelayout(run, c) {
     last = { ...s, kind };
     const { page } = s;
     await read(page, (st) => window.__game.qaOnline(st), QA_ONLINE);
-    c.ok(`${kind}: the page is in ${touch ? 'touch' : 'mouse'} mode, coarse pointer ${touch}, with the online links and a championship in progress`, await read(page, (t) => document.body.classList.contains('touch') === t && matchMedia('(any-pointer: coarse)').matches === t && !!document.getElementById('o-online') && !!document.getElementById('o-account') && !!document.getElementById('o-champ-cont'), touch));
+    c.ok(`${kind}: the page is in ${touch ? 'touch' : 'mouse'} mode, coarse pointer ${touch}, with Race Online, Sign in and a championship in progress`, await read(page, (t) => document.body.classList.contains('touch') === t && matchMedia('(any-pointer: coarse)').matches === t && !!document.getElementById('o-online') && !!document.getElementById('o-account') && !!document.getElementById('o-champ-cont'), touch));
     for (const [w, h] of TITLE_VIEWS) {
       const tag = `${kind} ${w}x${h}`;
       await page.setViewportSize({ width: w, height: h });
@@ -4228,10 +4238,14 @@ async function titlelayout(run, c) {
       await sleep(150);
       const m = await read(page, measureTitleLayout);
       c.evidence.titleLayout[`${w}x${h}-${touch ? 'touch' : 'mouse'}`] = { card: m.card, start: m.acts['o-start'], acts: m.acts };
-      const st = m.acts['o-start'];
+      const st = m.acts['o-start'], on = m.acts['o-online'];
       const short = h <= 500 && w > h;
       const phone = w <= 700 || h <= 500;
-      if (!(w === 568 && h === 320)) c.ok(`${tag}: Start Race wholly on screen and on top with the card unscrolled`, !!st && st.onScreen && st.top === 'o-start', { start: st, card: m.card });
+      const min = touch ? 48 : 44;
+      // #179: Start Race and Race Online side by side, both wholly on screen unscrolled, each a full tap target, and Online the
+      // larger of the two (wider and in bigger type), still not disabled; the two share the row (same top edge)
+      c.ok(`${tag}: Start Race and Race Online wholly on screen and on top with the card unscrolled, ${min} px or more`, !!st && st.onScreen && st.top === 'o-start' && st.w >= min && st.h >= min && !!on && on.onScreen && on.top === 'o-online' && on.w >= min && on.h >= min, { start: st, online: on, card: m.card });
+      c.ok(`${tag}: Race Online is the larger button, beside Start Race in one row, and enabled`, !!st && !!on && on.w > st.w && on.font > st.font && on.y === st.y && on.h === st.h && !on.disabled, { start: st, online: on });
       const so = m.acts['o-sound'];
       c.ok(`${tag}: the sound toggle (#174) is on screen and on top with the card unscrolled, ${touch ? 48 : 44} px or more`, !!so && so.onScreen && so.top === 'o-sound' && so.w >= (touch ? 48 : 44) && so.h >= (touch ? 48 : 44), so);
       c.ok(`${tag}: nothing on the title is sticky or fixed, no sideways page, no action overlaps another action or a race option, and none cuts its label off`, m.pinned.length === 0 && m.pageX <= 0 && m.overlaps.length === 0 && m.clipped.length === 0, { pinned: m.pinned, overlaps: m.overlaps, clipped: m.clipped, pageX: m.pageX });
@@ -4263,6 +4277,23 @@ async function titlelayout(run, c) {
         c.ok(`${tag}: the five circuits in one row, all whole, no Previous / Next, and the chosen one's description once under them`, m.shown.length === 5 && m.tracks.every((t) => t.whole) && ys.size === 1 && m.nav.every((n) => n === null) && m.desc && m.descText === STRINGS[`track.${m.track}.desc`], { shown: m.shown, ys: [...ys], nav: m.nav, desc: m.desc });
       }
       await page.screenshot({ path: path.join(run.out, `titlelayout-${w}x${h}-${touch ? 'touch' : 'mouse'}.png`) });
+    }
+
+    // #179: without online play (unavailable: the notice stays under the links) Start Race alone fills the row, still on
+    // screen; while the health check runs Race Online waits beside it, disabled, and the row keeps its place
+    for (const [w, h] of [[360, 640], [1280, 800]]) {
+      await page.setViewportSize({ width: w, height: h });
+      await read(page, (st) => window.__game.qaOnline(st), { state: 'unavailable' });
+      await frames(page, 2);
+      const m1 = await read(page, measureTitleLayout);
+      const off = { start: m1.acts['o-start'], online: m1.acts['o-online'] ?? null, overlaps: m1.overlaps, clipped: m1.clipped, ...await read(page, () => ({ row: Math.round(document.querySelector('.t-play').getBoundingClientRect().width), note: document.querySelector('.card.title .net-off')?.textContent ?? '' })) };
+      c.ok(`${kind} ${w}x${h}: online unavailable: no Race Online, Start Race fills the row on screen and on top, and the notice says so`, !off.online && off.start?.onScreen && off.start.top === 'o-start' && off.start.w === off.row && off.note === STRINGS['net.unavailable'] && off.overlaps.length === 0 && off.clipped.length === 0, off);
+      await read(page, (st) => window.__game.qaOnline(st), { state: 'checking' });
+      await frames(page, 2);
+      const m2 = await read(page, measureTitleLayout);
+      const chk = { start: m2.acts['o-start'], online: m2.acts['o-online'] ?? null, overlaps: m2.overlaps, clipped: m2.clipped, note: await read(page, () => document.querySelector('#o-online .note')?.textContent ?? '') };
+      c.ok(`${kind} ${w}x${h}: online still being checked: Race Online waits beside Start Race, disabled and saying so, both on screen`, chk.online?.disabled && chk.online.onScreen && chk.note === STRINGS['title.onlineChecking'] && chk.start?.onScreen && chk.start.top === 'o-start' && chk.online.y === chk.start.y && chk.overlaps.length === 0 && chk.clipped.length === 0, chk);
+      await read(page, (st) => window.__game.qaOnline(st), QA_ONLINE);
     }
 
     // the picker on a phone, by real taps / clicks: the description on a tap of the card, Next / Previous, each circuit chosen
@@ -4410,7 +4441,7 @@ async function howto(run, c) {
     await page.screenshot({ path: path.join(run.out, 'howto-1280x800.png') });
     c.ok('Desktop: How to play opens a centred modal with Keyboard, Pit & fuel, Service rules and Drive, every fact, 16 px body, focus on Close', sheetOk(m, ORDER_KEYS) && m.centred && m.focus === 'howto-close', brief(m));
     // the backdrop: everything behind is out of reach
-    const behind = await read(page, () => { const b = document.getElementById('o-start').getBoundingClientRect(); return document.elementFromPoint(b.x + b.width / 2, b.y + b.height / 2)?.id ?? null; });
+    const behind = await read(page, () => { const b = document.getElementById('o-start').getBoundingClientRect(); return document.elementFromPoint(b.x + b.width / 2, b.y + b.height / 2)?.closest('button')?.id ?? null; });
     c.ok('Desktop: the title behind the sheet cannot be clicked', behind !== 'o-start', behind);
     // keyboard inside the sheet: Tab reaches the scrolling body, the arrow keys scroll it, and none of it reaches the game
     await keys.tap('Tab');
