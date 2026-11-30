@@ -8,7 +8,7 @@ import { bayPaints, type BayPaint } from './bays';
 import type { View3D } from './view3d';
 import { Hud, fmt, carLabel, escHtml, type SpecView } from './hud';
 import { Spectator, shouldSpectate } from './spectate';
-import { Sfx } from './audio';
+import { Sfx, bindPageAudio } from './audio';
 import { t } from './i18n';
 import * as R from './records';
 import { GhostRecorder, GhostPlayer } from './ghost';
@@ -221,6 +221,7 @@ function enter(s: Screen): void {
   // the How to play sheet belongs to the screen it was opened on; the same screen redrawn keeps it open
   if (s !== screen && howTo.open) { howToRestore = false; closeHowTo(); }
   screen = s;
+  sfx.setLive(s === 'race'); // looping sound only while racing (#173): pause, results, title, waits and menus are silent
   // leaving the screen a start was asked from cancels that start (a session starting goes to the race screen itself)
   if (pendingStart && s !== pendingStart.from) pendingStart = null;
   syncViewNote();
@@ -445,6 +446,7 @@ window.addEventListener('blur', suspend);
 // back from hidden: the online keepalive gives the socket a fresh silence window (src/net/client.ts) instead of counting time
 // this page was frozen or throttled against it; a socket that really died is then caught by the watchdog and resumed
 document.addEventListener('visibilitychange', () => { autoQuality.interrupt(); if (document.hidden) suspend(); else { net?.client.wake(); netGuard.wake(); } stepper.rebase(); });
+bindPageAudio(sfx, window, document); // after the listener above: hidden, pagehide and freeze suspend audio (#173)
 
 /**
  * A HUD button for mouse, keyboard and touch alike. A finger acts on touchstart, because a second finger gets no click while the first holds Throttle;
@@ -611,8 +613,8 @@ function syncCars(dt: number, time: number, poses: Pose[]): void {
 let motorMix: number[] = [];
 function syncAudio(): void {
   const playing = screen === 'race' || screen === 'results' || screen === 'netwait';
-  // spectating (#135): the watched car is heard at full volume too
-  motorMix = race.cars.map((c) => (!playing || c.mode === 'off' || c.mode === 'tow' ? 0 : isMe(c) || (spec.active && c.id === spec.target) ? 1 : Math.max(0, 1 - Math.sqrt(dist2(c)) / 28) * 0.55));
+  // spectating (#135): the watched car is heard at full volume too; a finished or retired car falls silent (#173)
+  motorMix = race.cars.map((c) => (!playing || c.mode === 'off' || c.mode === 'tow' || c.status !== 'running' ? 0 : isMe(c) || (spec.active && c.id === spec.target) ? 1 : Math.max(0, 1 - Math.sqrt(dist2(c)) / 28) * 0.55));
   if (!sfx.ctx) return;
   race.cars.forEach((c, i) => {
     // backing up runs the motor too: pitch follows speed by magnitude
@@ -1352,6 +1354,6 @@ function qaNetResult(r: ResultView, meId: string, pbBests?: CareerStats['bests']
 }
 
 // the full hook only in a dev server, a VITE_QA build or with ?qa=1; a default (production) build gets a minimal read-only one (#146)
-installGameHook(window, hookLevel(import.meta.env, location.search), () => ({ get online() { return online; }, get auth() { return { state: accounts.auth.state, busy: accounts.busy, displayName: accounts.account?.displayName ?? null }; }, get net() { return net && { conn: net.conn, me: net.me, room: net.room, result: net.result, reconnects: net.reconnects, tick: netTick, lagMs: netLag, buf: netBuf.stats, raceId: netRaceId, held: net.client.held, ctlSeq: net.client.ctlSeq, actSeq: net.client.actSeq }; }, netDrop: () => net?.client.ws?.close(4000, 'qa drop'), qaNetLobby, qaNetResult, qaOnline, get race() { return race; }, T, R, applyTrack, startSession, showTitle, get mode() { return mode; }, get preset() { return preset; }, get touchMode() { return touchMode; }, setTouchMode, input, get audio() { return sfx.ctx?.state ?? null; }, get muted() { return sfx.muted; }, suspendAudio: () => sfx.ctx?.suspend(), get champ() { return champ; }, get raceLen() { return raceLen; }, get carSetup() { return carSetupId; }, get bays() { return bayPaint; }, get ghost() { return ghost; }, get pbMs() { return pbMs; }, get screen() { return screen; }, get view() { return camMode; }, get aspect() { return view ? view.camera.aspect : vp.w / vp.h; }, get mini() { return { w: hud.mW, h: hud.mH }; }, stepper, advance: (sec: number) => { for (let t = 0; t < sec && simulating(); t += STEP) tick(STEP); }, setView: (m: 'follow' | 'full') => { camMode = m; }, zoom: (span: number) => { camMode = 'follow'; followSpan = span; curSpan = span; }, snapCam: () => { const p = me(); camLead.set(0, 0); camTarget.set(p.x, 0, -p.y); }, get marker() { return view?.marker ?? null; }, get localId() { return localId; }, get spec() { return { active: spec.active, target: spec.target, whole: spec.whole, doneT: myDoneT }; }, setLocalSlot: (n: number) => { localSlot = Math.max(0, Math.min(DRIVERS.length - 1, Math.floor(n))); }, get camTarget() { return { x: camTarget.x, z: camTarget.z }; }, get motorMix() { return motorMix; }, get arrows() { return view && { lane: view.laneArrow, pit: view.pitArrow }; }, info: () => view?.info() ?? null, get view3d() { return viewState; }, loadView }), { screen: () => screen, online: () => online, preset: () => preset, mode: () => mode });
+installGameHook(window, hookLevel(import.meta.env, location.search), () => ({ get online() { return online; }, get auth() { return { state: accounts.auth.state, busy: accounts.busy, displayName: accounts.account?.displayName ?? null }; }, get net() { return net && { conn: net.conn, me: net.me, room: net.room, result: net.result, reconnects: net.reconnects, tick: netTick, lagMs: netLag, buf: netBuf.stats, raceId: netRaceId, held: net.client.held, ctlSeq: net.client.ctlSeq, actSeq: net.client.actSeq }; }, netDrop: () => net?.client.ws?.close(4000, 'qa drop'), qaNetLobby, qaNetResult, qaOnline, get race() { return race; }, T, R, applyTrack, startSession, showTitle, get mode() { return mode; }, get preset() { return preset; }, get touchMode() { return touchMode; }, setTouchMode, input, get audio() { return sfx.ctx?.state ?? null; }, get muted() { return sfx.muted; }, get sound() { return sfx.levels(); }, suspendAudio: () => sfx.ctx?.suspend(), get champ() { return champ; }, get raceLen() { return raceLen; }, get carSetup() { return carSetupId; }, get bays() { return bayPaint; }, get ghost() { return ghost; }, get pbMs() { return pbMs; }, get screen() { return screen; }, get view() { return camMode; }, get aspect() { return view ? view.camera.aspect : vp.w / vp.h; }, get mini() { return { w: hud.mW, h: hud.mH }; }, stepper, advance: (sec: number) => { for (let t = 0; t < sec && simulating(); t += STEP) tick(STEP); }, setView: (m: 'follow' | 'full') => { camMode = m; }, zoom: (span: number) => { camMode = 'follow'; followSpan = span; curSpan = span; }, snapCam: () => { const p = me(); camLead.set(0, 0); camTarget.set(p.x, 0, -p.y); }, get marker() { return view?.marker ?? null; }, get localId() { return localId; }, get spec() { return { active: spec.active, target: spec.target, whole: spec.whole, doneT: myDoneT }; }, setLocalSlot: (n: number) => { localSlot = Math.max(0, Math.min(DRIVERS.length - 1, Math.floor(n))); }, get camTarget() { return { x: camTarget.x, z: camTarget.z }; }, get motorMix() { return motorMix; }, get arrows() { return view && { lane: view.laneArrow, pit: view.pitArrow }; }, info: () => view?.info() ?? null, get view3d() { return viewState; }, loadView }), { screen: () => screen, online: () => online, preset: () => preset, mode: () => mode });
 // the playtest Feedback button and report form (src/feedback/, docs/feedback.md)
 installFeedback({ screen: () => screen, mode: () => mode, track: () => T.DEF.id, preset: () => preset, touch: () => touchMode, online: () => online.state, overlay });

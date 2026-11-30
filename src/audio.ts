@@ -1,4 +1,20 @@
 // Procedural audio: electric motor whine, tyre squeal, bumps, crashes, start lights, crowd.
+
+/** The ambient crowd level while racing (go() and fanfare() lift it for a moment). */
+const CROWD_BASE = 0.018;
+/** Time constant of the fade to silence when a race stops being driven: about 0.2 s to inaudible. */
+const QUIET_TC = 0.04;
+
+/** A context that is not running can be asked to: 'suspended' (ours or autoplay) and Safari's 'interrupted' (calls, Siri). */
+const resumable = (c: AudioContext): boolean => (c.state as string) !== 'running' && c.state !== 'closed';
+
+/**
+ * Looping voices (motors, squeal, refuel, crowd) sound only while a race is being driven (#173). `live` is set by the screen
+ * change (setLive, from main.ts enter()); off it, every loop fades to 0 and the per-frame setters (motor, tyre, refuelling,
+ * crowdLevel) hold them there, so nothing drones on behind pause, results, the title, spectating ends or online waits.
+ * One-shots already scheduled (crash, lights, fanfare) are left to finish. A hidden or frozen page suspends the context
+ * itself (background, bindPageAudio); it resumes on return only when live and not muted, otherwise on the next gesture (init).
+ */
 export class Sfx {
   ctx: AudioContext | null = null;
   master!: GainNode;
@@ -8,9 +24,14 @@ export class Sfx {
   refuel!: { g: GainNode };
   crowd!: GainNode;
   muted = false;
+  /** a race is being driven: the looping voices may sound */
+  live = false;
+  /** the crowd level asked for while live (crowdLevel), restored when going live again */
+  private crowdWant = CROWD_BASE;
 
+  /** Create the context, or resume it: always called from a user gesture, which iOS Safari needs to (re)start audio. */
   init(): void {
-    if (this.ctx) { if (this.ctx.state === 'suspended') this.ctx.resume(); return; }
+    if (this.ctx) { this.wake(true); return; }
     const AC = window.AudioContext || (window as unknown as { webkitAudioContext: typeof AudioContext }).webkitAudioContext;
     const ctx = new AC();
     this.ctx = ctx;
@@ -41,14 +62,55 @@ export class Sfx {
     const lfo = ctx.createOscillator(); lfo.frequency.value = 7; const lg = ctx.createGain(); lg.gain.value = 250; lfo.connect(lg); lg.connect(rff.frequency); lfo.start();
     this.refuel = { g: rg };
     const cr = this.loopNoise(); const cf = ctx.createBiquadFilter(); cf.type = 'bandpass'; cf.frequency.value = 900; cf.Q.value = 0.6;
-    this.crowd = ctx.createGain(); this.crowd.gain.value = 0.018; cr.connect(cf); cf.connect(this.crowd); this.crowd.connect(this.master);
+    this.crowd = ctx.createGain(); this.crowd.gain.value = this.live ? this.crowdWant : 0; cr.connect(cf); cf.connect(this.crowd); this.crowd.connect(this.master);
   }
 
   loopNoise(): AudioBufferSourceNode {
     const s = this.ctx!.createBufferSource(); s.buffer = this.noiseBuf; s.loop = true; s.loopStart = Math.random(); s.start(0, Math.random()); return s;
   }
 
-  setMuted(m: boolean): void { this.muted = m; if (this.ctx) this.master.gain.setTargetAtTime(m ? 0 : 0.7, this.ctx.currentTime, 0.05); }
+  setMuted(m: boolean): void { this.muted = m; if (this.ctx) this.master.gain.setTargetAtTime(m ? 0 : 0.7, this.ctx.currentTime, 0.05); if (!m && this.live) this.wake(); }
+
+  /** Resume a context that is not running: from a gesture (`force`), or only when a race is live and sound is on. */
+  private wake(force = false): void {
+    const c = this.ctx;
+    if (c && resumable(c) && (force || (this.live && !this.muted))) c.resume().catch(() => { /* not allowed yet: the next gesture's init() retries */ });
+  }
+
+  /** Racing (true) or anything else (false): the single switch for the looping voices, called on every screen change. */
+  setLive(on: boolean): void {
+    const was = this.live;
+    this.live = on;
+    if (!this.ctx) return;
+    if (!on) { this.quiet(); return; }
+    // the screen change into a race is a gesture (Start, Resume, Enter): the place to resume a context the page suspended
+    this.wake();
+    if (!was) this.crowd.gain.setTargetAtTime(this.crowdWant, this.ctx.currentTime, 0.4);
+  }
+
+  /** Fade every looping voice to 0 now, dropping any ramp still scheduled (go() and fanfare() set crowd timers). */
+  quiet(): void {
+    if (!this.ctx) return;
+    const t = this.ctx.currentTime;
+    for (const g of [...this.motors.map((m) => m.g), this.squeal.g, this.refuel.g, this.crowd]) {
+      g.gain.cancelScheduledValues(t);
+      g.gain.setTargetAtTime(0, t, QUIET_TC);
+    }
+  }
+
+  /** The page went to the background (hidden, pagehide, freeze): suspend everything. Back: resume only if racing and unmuted. */
+  background(away: boolean): void {
+    const c = this.ctx;
+    if (!c || c.state === 'closed') return;
+    if (away) { if (c.state === 'running') c.suspend().catch(() => { /* already going */ }); return; }
+    this.wake();
+  }
+
+  /** The current gain of every voice and the context state, for the QA hook (#173). */
+  levels(): { state: string | null; live: boolean; master: number; motors: number[]; squeal: number; refuel: number; crowd: number } | null {
+    if (!this.ctx) return null;
+    return { state: this.ctx.state, live: this.live, master: this.master.gain.value, motors: this.motors.map((m) => m.g.gain.value), squeal: this.squeal.g.gain.value, refuel: this.refuel.g.gain.value, crowd: this.crowd.gain.value };
+  }
 
   /** i: motor slot, v speed, thr throttle, vol 0..1 (distance attenuation) */
   motor(i: number, v: number, thr: number, vol: number): void {
@@ -59,17 +121,17 @@ export class Sfx {
     m.o2.frequency.setTargetAtTime(f * 2.01, t, 0.03);
     m.o3.frequency.setTargetAtTime(f * 6, t, 0.03);
     m.f.frequency.setTargetAtTime(500 + v * 90 + thr * 900, t, 0.05);
-    const g = (v > 0.2 || thr > 0.05 ? 0.025 + thr * 0.06 + v * 0.0035 : 0) * vol;
+    const g = this.live && (v > 0.2 || thr > 0.05) ? (0.025 + thr * 0.06 + v * 0.0035) * vol : 0;
     m.g.gain.setTargetAtTime(g, t, 0.04);
   }
   tyre(amount: number): void {
     if (!this.ctx) return;
     const t = this.ctx.currentTime;
-    this.squeal.g.gain.setTargetAtTime(Math.min(0.12, amount * 0.12), t, 0.05);
+    this.squeal.g.gain.setTargetAtTime(this.live ? Math.min(0.12, amount * 0.12) : 0, t, 0.05);
     this.squeal.f.frequency.setTargetAtTime(2200 + amount * 900, t, 0.1);
   }
-  refuelling(on: boolean): void { if (this.ctx) this.refuel.g.gain.setTargetAtTime(on ? 0.12 : 0, this.ctx.currentTime, 0.08); }
-  crowdLevel(x: number): void { if (this.ctx) this.crowd.gain.setTargetAtTime(x, this.ctx.currentTime, 0.4); }
+  refuelling(on: boolean): void { if (this.ctx) this.refuel.g.gain.setTargetAtTime(on && this.live ? 0.12 : 0, this.ctx.currentTime, 0.08); }
+  crowdLevel(x: number): void { this.crowdWant = x; if (this.ctx && this.live) this.crowd.gain.setTargetAtTime(x, this.ctx.currentTime, 0.4); }
 
   burst(dur: number, freq: number, q: number, vol: number, sweepTo?: number): void {
     if (!this.ctx) return;
@@ -97,4 +159,18 @@ export class Sfx {
   good(): void { this.tone(660, 0.1, 0.15, 'triangle'); setTimeout(() => this.tone(990, 0.16, 0.15, 'triangle'), 90); }
   bad(): void { this.tone(300, 0.18, 0.18, 'sawtooth', 180); }
   fanfare(): void { [523, 659, 784, 1046].forEach((f, i) => setTimeout(() => this.tone(f, 0.3, 0.2, 'triangle'), i * 140)); this.crowdLevel(0.09); setTimeout(() => this.crowdLevel(0.02), 4000); }
+}
+
+/**
+ * Never sound in the background (#173): a hidden page, a page being hidden for good or into the back/forward cache, and a page
+ * frozen by the browser suspend the context; coming back resumes it only if a race is live and sound is on (Sfx.background).
+ * Register after the game's own visibilitychange listener, so a race paused by going hidden is already not live here.
+ */
+export function bindPageAudio(sfx: Sfx, win: Window, doc: Document): void {
+  const sync = (): void => sfx.background(doc.hidden);
+  doc.addEventListener('visibilitychange', sync);
+  doc.addEventListener('freeze', () => sfx.background(true));
+  doc.addEventListener('resume', sync);
+  win.addEventListener('pagehide', () => sfx.background(true));
+  win.addEventListener('pageshow', sync);
 }
