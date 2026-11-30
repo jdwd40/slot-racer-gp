@@ -48,7 +48,7 @@ export function controlsHtml(): string {
 }
 
 const HOW_PIT = ['how.pit.1', 'how.pit.2', 'how.pit.3', 'how.pit.4', 'how.pit.5'];
-const HOW_RULES = ['how.rules.1', 'how.rules.2', 'how.rules.3', 'how.rules.4', 'how.rules.5'];
+const HOW_RULES = ['how.rules.strikes', 'how.rules.1', 'how.rules.2', 'how.rules.3', 'how.rules.time', 'how.rules.4', 'how.rules.5'];
 /** The sheet's sections: on a touch screen Drive comes first, otherwise Keyboard does. */
 export function howToHtml(touch: boolean): string {
   const list = (ids: string[]): string => `<ul>${ids.map((id) => `<li>${t(id)}</li>`).join('')}</ul>`;

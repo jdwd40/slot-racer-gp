@@ -801,7 +801,7 @@ async function controlled(run, c) {
   await hit();
   const h3 = await hit();
   await frames(page, 2);
-  c.ok('Third contact issues a stop-and-go and arms the pit', h3.offences === 3 && h3.sgOwed === 3 && h3.pitReq, h3);
+  c.ok('Third contact issues a stop-and-go, resets the count and arms the pit', h3.offences === 0 && h3.sgOwed === 3 && h3.pitReq, h3);
   c.ok('Stop-and-go chip shown on the HUD', (await page.locator('#h-chips').textContent()).includes(STRINGS['hud.sgChip']));
   // serve it with real keys, stopping in the box
   await read(page, () => { const g = window.__game, T = g.T, r = g.race, p = r.car(window.__game.localId); r.cars.forEach((x, i) => { if (i) window.__put(x, (p.crossed + 1) * T.L + 60 + i * 8, 1, 0); }); window.__put(p, p.crossed * T.L + T.L - 10, -1, 8); p.pitReq = true; });
@@ -813,6 +813,8 @@ async function controlled(run, c) {
   c.ok('Served message shown', (await toast(page)).startsWith(text('msg.penServed')));
 
   // an unserved stop disqualifies at the flag, on the real results screen
+  await hit();
+  await hit();
   await hit();
   const finish = await read(page, () => {
     const g = window.__game, T = g.T, r = g.race, p = r.car(window.__game.localId);

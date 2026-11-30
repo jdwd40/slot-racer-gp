@@ -307,6 +307,7 @@ export class Hud {
     const dueChip = (lap: number): string => { const d = race.dueState(p, lap); return d === 'none' ? '' : ` · ${t(`hud.dueChip.${d}`)}`; };
     const dueText = (lap: number): string => { const d = race.dueState(p, lap); return d === 'none' ? '' : t(`hud.due.${d}`); };
     if (p.sgOwed > 0 && !p.finished) chips.push(`<span class="chip red ${p.svcBreach ? '' : 'blink'}">■ ${t('hud.sgChip')}${dueChip(p.sgDue)}</span>`);
+    if (live && p.mode === 'race' && p.sgOwed <= 0 && race.pit.box >= 0) chips.push(`<span class="chip org">⏸ ${t('hud.pitQueueAdvisory')}</span>`);
     if (p.fuelDue > 0 && !p.finished) chips.push(`<span class="chip org">⛽ ${t('hud.fuelChip')}${dueChip(p.fuelDue)}</span>`);
     if (p.fuelReq && !p.finished) chips.push(`<span class="chip cyan">⛽ ${t('hud.fuelReq')}</span>`);
     // automatic stop-and-go: what the car is doing for the driver (the simulation decides; the HUD only reads it)

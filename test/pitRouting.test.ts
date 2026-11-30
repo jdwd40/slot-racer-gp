@@ -430,8 +430,8 @@ describe('stop-and-go routing', () => {
     place(P, T.FINISH_S + 13 * T.L - 0.2, OUTSIDE, 10);
     stepEvents(r, 3, UP);
     expect(P.finished).toBe(true);
-    award(r, P, rival);
-    expect(P.sgOwed).toBe(PEN.stopSeconds); expect(P.pitReq).toBe(false);
+    r.offence(P, rival, 'rear');
+    expect(P).toMatchObject({ sgOwed: 0, timePen: 0, offences: 0, pitReq: false });
     const ev = cross(r, T.PIT_IN0, OUTSIDE);
     expect(P.pitReq).toBe(false); expect(P.mode).toBe('race'); expect(msgs(ev)).not.toContain('msg.pitMissed');
   });

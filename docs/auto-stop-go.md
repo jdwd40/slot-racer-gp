@@ -26,7 +26,7 @@ When the player owes a stop-and-go, the car now enters the pits, queues, stops i
 
 The shared queue's `pitCap` and the pit limiter apply on top of this. The car comes to rest within `AUTO.stopTol` (0.05 m) of the box centre. The controller reaches its target with the normal pedals: full Brake is the most it ever uses, never the 45 m/s² cap. There is no teleport and no lane snap.
 
-**Holding still.** While serving, the target is 0. Only the holder of the box reservation counts time, at `|v| < REV.still`. A car rolling backwards is first braked to rest, and only then does time count. Throttle or Brake during the stop changes nothing, so it can neither reset the stop nor clear it early. Stop time added by later offences (6 s, 9 s, …) is served in full.
+**Holding still.** While serving, the target is 0. Only the holder of the box reservation counts time, at `|v| < REV.still`. A car rolling backwards is first braked to rest, and only then does time count. Throttle or Brake during the stop changes nothing, so it can neither reset the stop nor clear it early. A stop lasts three seconds. Further contacts while the stop is owed leave the stop duration and strike count as they are.
 
 ## Late approaches and overrides (debt policy unchanged)
 

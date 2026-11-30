@@ -41,6 +41,39 @@ function inBay(r: Race, c: Car, j: number): void {
   inPit(c, T.BAYS[j]); r.enterBay(c, j); c.mode = 'service'; c.d = T.BAY_D; c.bayT = 1; c.serviceT = SERVICE_READY + 0.1;
 }
 
+describe('final-lap stop-and-go queue', () => {
+  function queue(remaining: number): Race {
+    const r = new Race({ seed: 7, finishWindow: remaining });
+    r.phase = 'racing'; r.t = 20; r.raceTime = 15; r.firstFlagT = r.raceTime;
+    r.cars.length = 3;
+    for (const [i, c] of r.cars.entries()) {
+      c.human = true;
+      place(c, r.targetLaps * T.L + T.PEN_S - i * (T.CAR_LEN + 0.6), -1, 0);
+      c.mode = 'pitlane'; c.d = T.pitD(c.u); c.crossed = r.targetLaps; c.lapsDone = r.targetLaps - 1;
+      owes(c);
+    }
+    return r;
+  }
+
+  it('serves three cars sequentially when time allows', () => {
+    const r = queue(30);
+    const result = sim(r, 18);
+    expect(result.events.filter((e) => e.type === 'served').map((e) => e.car.idx)).toEqual([0, 1, 2]);
+    expect(r.cars.map((c) => [c.status, c.timePen])).toEqual([['finished', 0], ['finished', 0], ['finished', 0]]);
+    expect(result.overlaps).toBe(0);
+  });
+
+  it('converts the tail stop once with too little time and keeps its car behind the others', () => {
+    const r = queue(10);
+    const result = sim(r, 10.2);
+    expect(result.events.filter((e) => e.type === 'served').map((e) => e.car.idx)).toEqual([0, 1]);
+    expect(result.events.filter((e) => e.type === 'msg' && e.text === 'msg.sgTimeQueue')).toMatchObject([{ to: r.cars[2].id }]);
+    expect(r.cars.map((c) => [c.status, c.timePen])).toEqual([['finished', 0], ['finished', 0], ['finished', PEN.timeSeconds]]);
+    expect(r.order().map((c) => c.idx)).toEqual([0, 1, 2]);
+    expect(result.overlaps).toBe(0);
+  });
+});
+
 interface Watch { overlaps: number; offences: number; events: RaceEvent[]; held: Map<number, number> }
 /** Step for `sec`, checking every step that no two cars on the same path overlap. */
 function sim(r: Race, sec: number, input: Input | ((r: Race) => Input) = NONE, w: Watch = watch(), dt = DT, stop?: () => boolean): Watch {

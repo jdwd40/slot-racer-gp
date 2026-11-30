@@ -24,7 +24,7 @@ Every rule that used the old constant reads `targetLaps`:
 | `Race.dueState()` | a deadline past the flag is `late` |
 | `Race.lastChance()` | a stop-and-go due on the final lap is the last chance |
 | fuel override deferral | a fuel request overridden on the final lap is not deferred past the flag |
-| `Race.offence()` | a stop-and-go awarded after the final lap's entrance says so (`msg.sgLate`) |
+| `Race.offence()` | a stop-and-go awarded after the final usable entrance becomes a time penalty (`msg.sgTimeLate`) |
 | `Race.fuelToFinish()` | the AI's fuel to the flag, so it refuels for this race's distance |
 | `Race.results()` | the estimate for a car still running |
 | `Race.snapshot()` | `laps`, which the online mirror maps back to the preset (`mirrorRace`) |

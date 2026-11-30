@@ -191,12 +191,13 @@ describe.each(LENGTH_IDS)('%s: every rule counts to its own flag', (id) => {
     expect(ok.P.status).toBe('finished');
   });
 
-  it('a stop-and-go awarded after the last entrance it could be served at says so at once', () => {
+  it('a stop-and-go awarded after the last entrance becomes a time penalty at once', () => {
     const { r, P, rival } = solo(n);
     place(P, n * T.L + T.PIT_IN0 + 5, OUTSIDE, 10);   // past the final lap's entrance
     P.offences = 2; r.offence(P, rival, 'rear');
-    expect(P.sgDue).toBe(n + 1);
-    expect(msgs(r.events)).toContain('msg.sgLate');
+    expect(P.sgOwed).toBe(0);
+    expect(P.timePen).toBe(PEN.timeSeconds);
+    expect(msgs(r.events)).toContain('msg.sgTimeLate');
   });
 
   it(`the final lap (lap ${n}) is a valid lap event in the step that finishes, so it can be a personal best`, () => {

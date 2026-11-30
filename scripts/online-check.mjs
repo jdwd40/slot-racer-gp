@@ -416,7 +416,7 @@ async function service(run, c) {
   c.ok('Own-bay refuelling: service in the driver\'s own bay, then a fresh Throttle press releases the car', [seenA, seenB].some((x) => x.bayOwn && (x.sg.includes('ready') || x.sg.includes('release')) && x.modes.includes('bayOut')), { a: [seenA.sg, seenA.modes], b: [seenB.sg, seenB.modes] });
   run.evidence.service = { aSg: seenA.sg, bSg: seenB.sg, aWait: seenA.wait, bWait: seenB.wait, r1 };
   // DQ and DNF in the shared standings. The scripted drivers are too slow on SwiftShader to reach lap 13 inside the AI's finish
-  // window, so the final-lap DQ itself is checked headlessly (test/server/netsession.test.ts). Here: the touch driver owes a stop
+  // window. Here the touch driver owes a stop
   // with a latched breach and is retired by the server (DQ deadline: leaving never escapes a DQ), the keyboard driver retires
   // (DNF), and the AI field runs on to the flag; both browsers must show the same server standings with DQ and DNF spelled out.
   for (let k = 0; k < 3; k++) room.race.offence(B, A, 'rear');
