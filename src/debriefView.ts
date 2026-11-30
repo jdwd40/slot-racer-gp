@@ -67,11 +67,14 @@ export function debriefHtml(c: DebriefCard): string {
     d.tows ? `${t('deb.towTime', { n: d.tows, s: s1(fo.towS) })}${fo.penS > 0 ? ` ${small(t('deb.includes', { list: t('deb.towPen', { s: s1(fo.penS) }) }))}` : ''}` : '',
     d.recoveries ? t('deb.recTime', { n: d.recoveries, s: s1(fo.recS) }) : '',
   ].filter(Boolean).join(' · ')) : '';
-  // #184: a stop awarded too late to serve (or queued too late on the final lap) became the fixed time penalty: the only source
-  // of time penalties, so the classification's timePen says how many of the stops awarded were converted, not left unserved
-  const conv = Math.max(0, Math.min(d.stopGos - d.served, Math.round(f.timePen / PEN.timeSeconds)));
+  // #184: a stop awarded too late to serve (or queued too late on the final lap) became the fixed time penalty. Since #185 the
+  // only other source is a third offence while a stop was owed (counted in owedTime), so what is left of the classification's
+  // timePen says how many of the stops awarded were converted, not left unserved
+  const owedTime = d.owedTime ?? 0;
+  const conv = Math.max(0, Math.min(d.stopGos - d.served, Math.round(f.timePen / PEN.timeSeconds) - owedTime));
   const pen = [
     d.stopGos ? t(conv ? 'deb.penSgConv' : 'deb.penSg', { n: d.stopGos, served: d.served, c: conv, s: PEN.timeSeconds }) : '',
+    owedTime ? t('deb.penOwedTime', { n: owedTime, s: PEN.timeSeconds }) : '',
     f.timePen > 0 ? t('deb.penTime', { n: f.timePen }) : '',
   ].filter(Boolean).join(' · ') || t('deb.penNone');
   const open = d.open ? `<p class="deb-open">${small(t(`deb.open.${d.open}`))}</p>` : '';

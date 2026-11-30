@@ -472,7 +472,11 @@ describe('the room server streams v2 states', () => {
     // the classification, laps, debriefs, race time and ticks are the same. Rules 11.9 change collision penalties,
     // so the fixture has new result digests and a new tick count for both pacing paths. Rules 11.10 (#182) count brake checks
     // as offences; no seat here ever holds Brake, so only the version string inside the envelope changes the digests
-    // (with 11.9 in place and #182's race core the 11.9 digests still result; 288f1343…3e8 before).
+    // (with 11.9 in place and #182's race core the 11.9 digests still result; 288f1343…3e8 before). Rules 11.11 (#185) count
+    // contacts while a stop-and-go is owed, and this fixture has them, so the result itself changes, not only the version string:
+    // with 11.10 in place #185's core gives a0f19fcb…c127 (old core: the pinned dfaf1764…e0be), and the envelopes differ only in
+    // H1's result (offences 3 -> 12, three owed-stop time penalties: timePen 0 -> 30, owedTime 3, its time 30 s later, still P4)
+    // and H0's hitBy (2 -> 11). Ticks and the rest of the classification are unchanged.
     const run = (pace: 'auto' | 'runon' = 'runon') => {
       const h = harness({}, 4242);
       const peers = [new FakePeer(), new FakePeer()];
@@ -512,9 +516,9 @@ describe('the room server streams v2 states', () => {
     expect(b).toEqual(a);
     const { env: envA, ...pinA } = a;
     expect(pinA).toEqual({
-      digest: 'dfaf1764dd8f8c5bf38dbe3dc9894934fc3f81d280b2b929b97e0f7553e5e0be', outcome: 'completed', ticks: 16192,
-      withoutDebrief: '8050973aa8339b5796c44fbfe5ced2c5d888cf7373afb656d5f3f01a406107e7',
-      withoutLength: '0efa9930beeb0829b8393f82ea411bb205a446c829966973979ddfc243b83fa0',
+      digest: 'b2cff6c283cab3c167dd81193b3823e9a277570ec18ee8a754a4fb6a0e269885', outcome: 'completed', ticks: 16192,
+      withoutDebrief: '183fa58b263acfef2d786285b1b5d0c02e093c34fa7e272e053f457ea672a63c',
+      withoutLength: 'e409cf89b5663a2a62564bbe93dc268311590a37d2c866c6588a1af34b2aba9e',
     });
     // #135: the same race at wall-clock pace (both finishers connected): only the finish wall time moves, and later
     const { env: envL, ...pinL } = run('auto');
@@ -523,7 +527,7 @@ describe('the room server streams v2 states', () => {
     expect(restL).toEqual(restA);
     expect(Date.parse(atL)).toBeGreaterThan(Date.parse(atA));
     expect(pinL.ticks).toBe(16192);
-    expect(pinL.digest).toBe('1466f6a5d7106e16403040f023932031ae9b1c8ed1810f9e2b0eb2ef4112cada');
+    expect(pinL.digest).toBe('97b35e964c3c2dc546aba3bb1322ca76e24af2a93fe0254e534529b70bebc161');
   });
 });
 

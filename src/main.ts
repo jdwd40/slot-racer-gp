@@ -1,6 +1,6 @@
 import { ONLINE_ENABLED, afterProtocolRefusal, afterRetry, behindHtml, outdatedHtml, probeOnline, startRecheck, type OnlineStatus } from './online';
 import * as T from './track';
-import { Race, Car, RaceEvent, DRIVERS, SOLO_ID, DriverId, RosterEntry } from './race';
+import { Race, Car, RaceEvent, DRIVERS, SOLO_ID, DriverId, RosterEntry, PEN } from './race';
 import { lengthOr, type RaceLengthId } from './raceLength';
 import { DEFAULT_SETUP, setupOr, type SetupId } from './carSetup';
 import { bayPaints, type BayPaint } from './bays';
@@ -556,8 +556,11 @@ function handle(e: RaceEvent): void {
     case 'offence': {
       if (!isMe(e.car)) { if (e.stop && e.car.sgOwed > 0) hud.toast(t('pen.otherStop', { name: e.car.name }), 'info'); break; }
       const reason = t(e.cause === 'cut' ? 'pen.reasonCut' : e.cause === 'brake' ? 'pen.reasonBrake' : 'pen.reasonRear', { name: carLabel(e.other, localId) });
-      if (e.n === 1) { hud.toast(t('pen.warn1', { reason }), 'warn'); sfx.beep(); }
-      else if (e.n === 2) { hud.toast(t('pen.warn2', { reason }), 'bad'); hud.goFlash(t('pen.flashFinal')); sfx.bad(); }
+      // #185: while a stop-and-go is owed the warnings say so, and the third strike is a time penalty instead of a second stop
+      const ow = e.owed ? 'Owed' : '';
+      if (e.n === 1) { hud.toast(t(`pen.warn1${ow}`, { reason }), 'warn'); sfx.beep(); }
+      else if (e.n === 2) { hud.toast(t(`pen.warn2${ow}`, { reason, n: PEN.timeSeconds }), 'bad'); hud.goFlash(t('pen.flashFinal')); sfx.bad(); }
+      else if (e.owed) { hud.toast(t('pen.timeOwed', { reason, n: PEN.timeSeconds }), 'bad'); hud.goFlash(t('pen.flashTime', { n: PEN.timeSeconds })); sfx.bad(); }
       else if (e.stop && e.car.sgOwed > 0) {
         hud.toast(t('pen.stop', { reason, due: t(e.car.sgDue >= race.targetLaps ? 'pen.due.final' : e.car.sgDue > race.apprLap(e.car) ? 'pen.due.next' : 'pen.due.due') }), 'bad');
         hud.goFlash(t('pen.flashStop')); sfx.bad();

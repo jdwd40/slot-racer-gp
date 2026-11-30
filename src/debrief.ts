@@ -39,6 +39,12 @@ export interface DriverDebrief {
    * so a summary without one, and every envelope digest of such a race, is byte for byte what it was.
    */
   brakeChecked?: number;
+  /**
+   * #185: third offences committed while a stop-and-go was already owed, each a fixed time penalty (PEN.timeSeconds) instead of
+   * a second stop. Present only when non-zero, as `brakeChecked`, so summaries and digests of races without one are unchanged.
+   * The result's time penalty is these plus the stops converted because they could no longer be served.
+   */
+  owedTime?: number;
   /** stop-and-go penalties served in the box */
   served: number;
   /** out-of-fuel tows and stopped-on-track recoveries */
@@ -65,14 +71,14 @@ interface Acc {
   /** the lap now under way began at a flying crossing: on the road, with no pit visit, tow or recovery open */
   flyNext: boolean;
   laps: number; valid: number; mean: number; m2: number; best: number; bestLap: number;
-  deslots: number; offS: number; offences: number; stopGos: number; hitBy: number; brakeChecked: number; served: number; tows: number; recoveries: number;
+  deslots: number; offS: number; offences: number; stopGos: number; hitBy: number; brakeChecked: number; owedTime: number; served: number; tows: number; recoveries: number;
   pitN: number; fuel: number; pitS: number; queueS: number; serveS: number; bayS: number;
   towS: number; recS: number; penS: number;
 }
 const fresh = (t: number): Acc => ({
   frozen: false, lastT: t, visit: null, open: null, wasBayIn: false, flyNext: false,
   laps: 0, valid: 0, mean: 0, m2: 0, best: 0, bestLap: 0,
-  deslots: 0, offS: 0, offences: 0, stopGos: 0, hitBy: 0, brakeChecked: 0, served: 0, tows: 0, recoveries: 0,
+  deslots: 0, offS: 0, offences: 0, stopGos: 0, hitBy: 0, brakeChecked: 0, owedTime: 0, served: 0, tows: 0, recoveries: 0,
   pitN: 0, fuel: 0, pitS: 0, queueS: 0, serveS: 0, bayS: 0, towS: 0, recS: 0, penS: 0,
 });
 
@@ -125,7 +131,7 @@ export class DebriefCollector {
       }
       case 'deslot': { const a = live(e.car); if (a) a.deslots++; break; }
       case 'offence': {
-        const a = live(e.car); if (a) { a.offences++; if (e.stop) a.stopGos++; }
+        const a = live(e.car); if (a) { a.offences++; if (e.stop) a.stopGos++; else if (e.owed && e.n >= 3) a.owedTime++; }
         // the follower of a brake check made the contact but was not at fault: it was brake-checked, not hit (#184)
         const o = live(e.other); if (o) { if (e.cause === 'brake') o.brakeChecked++; else o.hitBy++; }
         break;
@@ -178,7 +184,7 @@ export class DebriefCollector {
       best: a.valid ? ms(a.best) : null, bestLap: a.valid ? a.bestLap : null,
       mean: a.valid ? ms(a.mean) : null, sd: a.valid >= 2 ? ms(Math.sqrt(Math.max(0, a.m2 / a.valid))) : null,
       deslots: a.deslots, offS: ms(a.offS), offences: a.offences, stopGos: a.stopGos, hitBy: a.hitBy,
-      ...(a.brakeChecked ? { brakeChecked: a.brakeChecked } : {}), served: a.served, tows: a.tows, recoveries: a.recoveries,
+      ...(a.brakeChecked ? { brakeChecked: a.brakeChecked } : {}), ...(a.owedTime ? { owedTime: a.owedTime } : {}), served: a.served, tows: a.tows, recoveries: a.recoveries,
       pit: { visits: a.pitN, fuel: a.fuel, s: ms(a.pitS), queueS: ms(a.queueS), serveS: ms(a.serveS), bayS: ms(a.bayS) },
       forced: { towS: ms(a.towS), recS: ms(a.recS), penS: ms(a.penS) },
       open: a.frozen ? a.open : a.visit,
@@ -207,7 +213,7 @@ export function readDebrief(env: unknown, driver: string): DriverDebrief | null 
   const ok = cnt(d.laps) && cnt(d.valid) && numOrNull(d.best) && (d.bestLap === null || cnt(d.bestLap)) && numOrNull(d.mean) && numOrNull(d.sd)
     && cnt(d.deslots) && num(d.offS) && cnt(d.offences) && cnt(d.stopGos) && cnt(d.hitBy) && cnt(d.served) && cnt(d.tows) && cnt(d.recoveries)
     && cnt(p.visits) && cnt(p.fuel) && num(p.s) && num(p.queueS) && num(p.serveS) && num(p.bayS) && num(f.towS) && num(f.recS) && num(f.penS)
-    && (d.brakeChecked === undefined || cnt(d.brakeChecked))
+    && (d.brakeChecked === undefined || cnt(d.brakeChecked)) && (d.owedTime === undefined || cnt(d.owedTime))
     && (d.open === null || d.open === 'pit' || d.open === 'tow' || d.open === 'recover');
   return ok ? (d as unknown as DriverDebrief) : null;
 }

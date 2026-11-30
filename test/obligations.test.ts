@@ -216,7 +216,8 @@ describe('stop-and-go and the box', () => {
     passEntrance(r, P, 3, OUTSIDE); stepEvents(r, 1, UP);
     expect(r.deferBlock(P)).toBe('used');
     r.offence(P, rival, 'rear');
-    expect([P.offences, P.sgOwed, P.sgDue, P.sgDeferred, P.timePen]).toEqual([0, PEN.stopSeconds, 4, true, 0]);
+    // #185: the contact counts as a warning, but the owed stop, its deadline and its used deferral stay as they were
+    expect([P.offences, P.sgOwed, P.sgDue, P.sgDeferred, P.timePen]).toEqual([1, PEN.stopSeconds, 4, true, 0]);
     const ev = crossLine(r, P, 4);
     expect(P.svcBreach).toBe('stopGo');
     expect(msgs(ev)).toContain('msg.breachSg');

@@ -27,6 +27,7 @@ From the green light (the first step out of the countdown) until **that driver's
 | `stopGos` | Of those, the offences that awarded stop-and-go time (`offence.stop`). |
 | `hitBy` | Offences charged to **another** driver for contact with this car (this car is the `offence.other`) for a rear-end or cut-in. Being hit is never counted as an offence of your own. |
 | `brakeChecked` | #184: brake checks charged to the car in front when this car ran into it (`offence.other` of an offence with `cause: 'brake'`). The follower made the contact but committed no offence, so it is shown as "Brake-checked by others N (their offence, not yours)", not as being hit. **Present only when non-zero** (absent reads as 0), so a summary and an envelope digest of a race without a brake check are byte for byte what they were. |
+| `owedTime` | #185: third offences committed while a stop-and-go was already owed (`offence` events with `owed` and no `stop`), each a fixed ten-second time penalty instead of a second stop. **Present only when non-zero**, like `brakeChecked`, so summaries and digests of races without one are unchanged. |
 | `served` | Stop-and-go penalties served in the box (`served` events). |
 | `tows` | Out-of-fuel tows (`tow` events). |
 | `recoveries` | Stopped-on-track recoveries (`recover` events, #69). |
@@ -43,7 +44,7 @@ From the green light (the first step out of the countdown) until **that driver's
 
 Durations are rounded to the millisecond; the card shows laps to 0.001 s and durations to 0.1 s.
 
-Under Penalties, a stop-and-go that was converted into the fixed ten-second time penalty (awarded after the last usable entrance, or queued on the final lap with too little time to serve it) is not an unserved stop: the card reads "Stop-and-go awarded N, served S, C converted to +10 s each (too late to serve)" (#184). The conversion is the only source of a classification time penalty, so C is `round(timePen / 10)` (capped at `stopGos − served`), taken from the classification the card already shows; no summary field is needed.
+Under Penalties, a stop-and-go that was converted into the fixed ten-second time penalty (awarded after the last usable entrance, or queued on the final lap with too little time to serve it) is not an unserved stop: the card reads "Stop-and-go awarded N, served S, C converted to +10 s each (too late to serve)" (#184). Before #185 the conversion was the only source of a classification time penalty. Since #185 (rules `race-core-2026.11.11`) a third offence while a stop is already owed also adds ten seconds; those are counted apart in `owedTime` and listed as "N × +10 s for a third offence while a stop-and-go was owed". So C is `round(timePen / 10) − owedTime` (at least 0, capped at `stopGos − served`), and the total "+T s added to your race time" still comes from the classification.
 
 ### Interval boundaries and overlap
 
@@ -99,6 +100,7 @@ The static site deploys on merge; the room server is upgraded by hand later; old
 - **`RULES_VERSION` stays `race-core-2026.11.8`.** Collection never changes the race: the same seed and inputs give the same events and snapshots (see below), so results and personal bests stay comparable.
 - **`ENVELOPE_SCHEMA` stays 1.** `debrief` is optional and additive (`{ v: 1, drivers: DriverDebrief[] }`, completed races only); readers check `debrief.v` (`DEBRIEF_VERSION`) and every field (`readDebrief`), and treat anything missing, of another version or malformed as unavailable. A later, incompatible summary model raises `debrief.v`, not the envelope schema. The digest covers the debrief like every other field, so a stored, spooled or resent envelope is identical byte for byte; an envelope stored before #134 keeps its digest and simply has no debrief.
 - **#184 `brakeChecked`** is optional in the same way: a room server from before #184 counts a brake check against the follower in `hitBy` (the new page then shows it as "Hit by others", as before); an old page ignores the key and shows the new server's `hitBy` (rear-ends and cut-ins only). `DEBRIEF_VERSION` stays 1.
+- **#185 `owedTime`** is optional the same way. A page from before #185 ignores it and works C out from the whole `timePen`, so on a result with an owed-stop time penalty it can call one of the stops "converted" that was not; the total added time it shows is still right. A server from before #185 never awards it.
 - **No database migration.** The summary lives inside the envelope JSON already stored in `race_results`; no table, column or award changes. An older server runs against the same database unchanged.
 - **Idempotent.** The debrief is part of the one immutable envelope per race: duplicate consumption is `duplicate`, a resume or resend delivers the same envelope, and awards are computed exactly as before (they never read it).
 
