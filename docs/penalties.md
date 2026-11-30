@@ -88,7 +88,7 @@ A human car left stopped on the racing lane for 3 s, when it is not queued, held
 
 ### Occupied box
 
-If another car is in the stop-and-go box or holds its reservation (see [pit queues](pit-queue.md)), the car still routes in and queues by default. The box serves one car at a time in physical pit order. Other drivers see the award and a pit queue advisory while the box is reserved. Drivers who need to pit still can and join the same queue. While another lap remains and the deferral is unused, Defer is offered. On the final lap, the car queues. A manual lane override cannot waive the stop.
+If another car is in the stop-and-go box or holds its reservation (see [pit queues](pit-queue.md)), the car still routes in and queues by default. The box serves one car at a time in physical pit order. Other drivers see the award and a pit queue advisory naming the car in the box ("STOP-AND-GO: {name} IN THE BOX · PIT QUEUE LIKELY", #184) while the box is reserved, so it never reads as their own stop. Drivers who need to pit still can and join the same queue. While another lap remains and the deferral is unused, Defer is offered. On the final lap, the car queues. A manual lane override cannot waive the stop.
 
 ### Time penalties
 
