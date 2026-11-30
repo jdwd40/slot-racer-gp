@@ -4067,9 +4067,12 @@ const HOW_FACTS = ['how.drive.throttle', 'how.drive.brake', 'how.drive.lane', 'h
  * Type and tap-target sizes on the title card and, when it is open, the How to play sheet (#152), as the 21 Nov audit measured
  * them: every visible word's computed font size (uppercase section labels, which may be 12 px, by selector), any long text in
  * <small>, and every visible control's box. Also where Start Race is with the card unscrolled.
+ * #186: the notes under Start Race and Race Online are body text (16 px), and on a phone either way up (the title's phone
+ * layout: 700 px wide or less, or 500 px tall or less) the labels are too: nothing on the title under 16 px there.
  */
 function measureTitleType() {
-  const LABELS = '.lbl2, .tag, .how-sec h3, .rival em, .cta .note';   // (.cta .note: the line under Start Race and Race Online, #179)
+  const phone = innerWidth <= 700 || innerHeight <= 500;
+  const LABELS = phone ? '.how-sec h3' : '.lbl2, .tag, .how-sec h3, .rival em';   // (How to play's section heads are not the title's)
   const roots = [document.querySelector('.overlay.show .card.title'), document.getElementById('howto')].filter((e) => e && e.getClientRects().length);
   const shown = (e) => e.getClientRects().length > 0 && getComputedStyle(e).visibility !== 'hidden';
   const words = (s) => s.split(/\s+/).filter((x) => /[\p{L}\p{N}]/u.test(x)).length;
@@ -4101,7 +4104,7 @@ function measureTitleType() {
   }
   const s = document.getElementById('o-start')?.getBoundingClientRect();
   const start = s ? { y: Math.round(s.y), b: Math.round(s.bottom), inView: s.y >= 0 && s.bottom <= innerHeight + 0.5 && s.x >= 0 && s.right <= innerWidth + 0.5, onTop: document.elementFromPoint(s.x + s.width / 2, s.y + s.height / 2)?.closest('button')?.id ?? null } : null;
-  return { roots: roots.map((r) => r.id || r.className), total, under, sizes, small, labelSmall, longSmall, targets: targets.length, tiny, start, pageX: document.documentElement.scrollWidth - document.documentElement.clientWidth };
+  return { phone, roots: roots.map((r) => r.id || r.className), total, under, sizes, small, labelSmall, longSmall, targets: targets.length, tiny, start, pageX: document.documentElement.scrollWidth - document.documentElement.clientWidth };
 }
 
 /** The title's folded panels (#152): each toggle, and the strings its panel holds once opened. */
@@ -4117,7 +4120,7 @@ async function titletype(run, c) {
   // #153: a phone on its side (740x360) too, and Start Race on screen unscrolled at every size
   const VIEWS = [[360, 740], [390, 844], [740, 360], [768, 1024], [1280, 800], [1366, 768]];
   const typeOk = (m) => m.under === 0 && m.small.length === 0 && m.labelSmall.length === 0 && m.longSmall.length === 0 && m.tiny.length === 0 && m.pageX <= 0;
-  const brief = (m) => ({ under: m.under, total: m.total, sizes: m.sizes, small: m.small.slice(0, 8), labelSmall: m.labelSmall.slice(0, 4), longSmall: m.longSmall.slice(0, 4), targets: m.targets, tiny: m.tiny, start: m.start });
+  const brief = (m) => ({ phone: m.phone, under: m.under, total: m.total, sizes: m.sizes, small: m.small.slice(0, 8), labelSmall: m.labelSmall.slice(0, 4), longSmall: m.longSmall.slice(0, 4), targets: m.targets, tiny: m.tiny, start: m.start });
   const folded = TITLE_TIPS.flatMap(([, ids]) => ids).filter((id) => !['gfx.label', 'touch.label'].includes(id)).map((id) => STRINGS[id]);
   c.evidence.titleType = {};
   let last = null;
@@ -4142,7 +4145,7 @@ async function titletype(run, c) {
       const m0 = await read(page, measureTitleType);
       const onCard = await read(page, (texts) => { const txt = document.querySelector('.overlay.show .card').innerText; return texts.filter((x) => txt.includes(x)).map((x) => x.slice(0, 30)); }, folded);
       const settingsShown = await page.locator('[data-preset], [data-touch]').evaluateAll((es) => es.filter((e) => e.getClientRects().length).length);
-      c.ok(`${tag}: title body text 16 px or more (labels 12 px uppercase), no long text in <small>, every control 44x44 px or more`, typeOk(m0), brief(m0));
+      c.ok(`${tag}: title body text 16 px or more (${m0.phone ? 'labels and button notes too: nothing under 16 px on a phone, #186' : 'labels 12 px uppercase'}), no long text in <small>, every control 44x44 px or more`, typeOk(m0), brief(m0));
       c.ok(`${tag}: length note, setup description and note, rival blurbs and play-mode notes are folded; Graphics and Touch are behind Settings`, onCard.length === 0 && settingsShown === 0, { onCard, settingsShown });
       c.ok(`${tag}: Start Race is fully on screen, and on top, with the card unscrolled`, !!m0.start && m0.start.inView && m0.start.onTop === 'o-start', m0.start);
       if (touch === w < 1000) await page.screenshot({ path: path.join(run.out, `titletype-${w}x${h}.png`) });
@@ -4219,7 +4222,24 @@ function measureTitleLayout() {
   const tracks = [...strip.querySelectorAll('.track')].map((e) => { const r = e.getBoundingClientRect(); return { id: e.dataset.id, sel: e.classList.contains('sel'), pressed: e.getAttribute('aria-pressed'), y: Math.round(r.y), shown: r.right > sr.left + 1 && r.left < sr.right - 1, whole: r.left >= sr.left - 1 && r.right <= sr.right + 1, w: Math.round(r.width) }; });
   const vis = (q) => { const e = card.querySelector(q); return !!e && e.getClientRects().length > 0; };
   const nav = ['#o-track-prev', '#o-track-next'].map((q) => { const e = card.querySelector(q); return e && e.getClientRects().length ? rect(e) : null; });
-  return { card: { scroll: card.scrollHeight, client: card.clientHeight, w: Math.round(cr.width) }, acts, overlaps, clipped, pinned, tracks, shown: tracks.filter((t) => t.shown).map((t) => t.id), nav, dots: card.querySelectorAll('.dots i').length, dotSel: card.querySelector('.dots i.sel')?.dataset.dot ?? null, desc: vis('#o-track-desc'), descText: card.querySelector('#o-track-desc')?.textContent ?? '', track: window.__game.T.DEF.id, pageX: document.documentElement.scrollWidth - document.documentElement.clientWidth };
+  // #186: every circuit's name (each card in the strip, shown or not) breaks only between words, and fits inside its card
+  const names = [...strip.querySelectorAll('.track')].map((t) => {
+    const b = t.querySelector('.tname b'), txt = b.firstChild, str = txt.textContent;
+    const range = document.createRange();
+    let lines = 1, prevTop = null;
+    const breaks = [];
+    for (let i = 0; i < str.length; i++) {
+      if (/\s/.test(str[i])) continue;
+      range.setStart(txt, i); range.setEnd(txt, i + 1);
+      const r = range.getClientRects()[0];
+      if (!r) continue;
+      if (prevTop !== null && r.top > prevTop + 1) { lines++; if (!/[\s-]/.test(str[i - 1])) breaks.push(`${str.slice(0, i)}|${str.slice(i)}`); }
+      prevTop = r.top;
+    }
+    const br = b.getBoundingClientRect(), tr = t.getBoundingClientRect();
+    return { id: t.dataset.id, name: str, lines, breaks, fits: b.scrollWidth <= b.clientWidth + 1 && br.left >= tr.left - 0.5 && br.right <= tr.right + 0.5, font: parseFloat(getComputedStyle(b).fontSize) };
+  });
+  return { names, card: { scroll: card.scrollHeight, client: card.clientHeight, w: Math.round(cr.width) }, acts, overlaps, clipped, pinned, tracks, shown: tracks.filter((t) => t.shown).map((t) => t.id), nav, dots: card.querySelectorAll('.dots i').length, dotSel: card.querySelector('.dots i.sel')?.dataset.dot ?? null, desc: vis('#o-track-desc'), descText: card.querySelector('#o-track-desc')?.textContent ?? '', track: window.__game.T.DEF.id, pageX: document.documentElement.scrollWidth - document.documentElement.clientWidth };
 }
 
 /** The title viewports #153 names, and the other short landscape phones where the two sticky rows used to overlap. */
@@ -4296,6 +4316,8 @@ async function titlelayout(run, c) {
         const ys = new Set(m.tracks.map((t) => t.y));
         c.ok(`${tag}: the five circuits in one row, all whole, no Previous / Next, and the chosen one's description once under them`, m.shown.length === 5 && m.tracks.every((t) => t.whole) && ys.size === 1 && m.nav.every((n) => n === null) && m.desc && m.descText === STRINGS[`track.${m.track}.desc`], { shown: m.shown, ys: [...ys], nav: m.nav, desc: m.desc });
       }
+      const badNames = m.names.filter((n) => n.breaks.length || !n.fits || n.font < 16);
+      c.ok(`${tag}: every circuit name (${m.names.length}) wraps only between its words, never inside one, fits its card and is 16 px or more (#186)`, m.names.length === 5 && badNames.length === 0, { bad: badNames, lines: m.names.map((n) => `${n.name}: ${n.lines}`) });
       await page.screenshot({ path: path.join(run.out, `titlelayout-${w}x${h}-${touch ? 'touch' : 'mouse'}.png`) });
     }
 
