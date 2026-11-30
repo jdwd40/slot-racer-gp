@@ -4520,8 +4520,94 @@ async function howto(run, c) {
   return s;
 }
 
-const SCENARIOS = { tracks, race, controlled, routing, practice, championship, touch, responsive, touchrace, reverse, service, lastchance, stall, queue, autosg, autobay, localslot, online, memory, gfxcost, netbanner, racelength, carsetup, debrief, spectate, qahook, boot, howto, titletype, titlelayout, smoke };
-const USAGE = 'usage: browser-check.mjs [tracks|race|controlled|routing|practice|championship|touch|responsive|touchrace|reverse|service|lastchance|stall|queue|autosg|autobay|localslot|online|memory|gfxcost|netbanner|racelength|carsetup|debrief|spectate|qahook|boot|howto|titletype|titlelayout|smoke ...] | perf | compare <a.json> <b.json>\n'
+/**
+ * Audio lifecycle (#173): the looping voices (four motors, tyre squeal, refuel, crowd) sound only while a race is being
+ * driven. Pause, a finished race and its results, quitting to the title all fade them to 0; a hidden, hidden-for-good
+ * (pagehide) or frozen page suspends the context. Back from hidden on the race menu it stays suspended until Resume; back
+ * from pagehide or freeze while still racing it resumes on its own. `__game.sound` reads the live gain values.
+ */
+async function audio(run, c) {
+  const s = await open(run, { viewport: { width: 1280, height: 800 } });
+  const { page, keys } = s;
+  const snd = () => read(page, () => window.__game.sound);
+  const silent = () => waitFor(page, () => { const l = window.__game.sound; return !!l && (l.state === 'suspended' || [...l.motors, l.squeal, l.refuel, l.crowd].every((g) => g < 1e-3)); }, undefined, 5000).then(() => true, () => false);
+  const sounding = () => waitFor(page, () => { const l = window.__game.sound; return !!l && l.state === 'running' && l.live && l.master > 0.1 && l.crowd > 1e-3 && l.motors.some((g) => g > 0.01); }, undefined, 5000).then(() => true, () => false);
+  const drive = async () => { await keys.set('KeyW', true); const ok = await sounding(); await keys.set('KeyW', false); return ok; };
+  const setHidden = (h) => read(page, (hid) => {
+    Object.defineProperty(document, 'hidden', { configurable: true, get: () => hid });
+    Object.defineProperty(document, 'visibilityState', { configurable: true, get: () => (hid ? 'hidden' : 'visible') });
+    document.dispatchEvent(new Event('visibilitychange'));
+  }, h);
+
+  await page.click('[data-rlen="sprint"]');
+  await page.click('#o-start');
+  await waitFor(page, () => window.__game.screen === 'race');
+  await read(page, () => window.__game.advance(7));
+  c.ok('Racing: the context runs and the local motor and crowd are heard', await drive(), await snd());
+
+  // pause: every loop fades to 0, and stays there while the frame loop keeps syncing audio behind the menu
+  await keys.tap('Escape');
+  await waitFor(page, () => window.__game.screen === 'pause');
+  const paused = await silent();
+  await sleep(600);
+  const stillPaused = await snd();
+  c.ok('Pause: motor, squeal, refuel and crowd gains reach 0 and stay there', paused && [...stillPaused.motors, stillPaused.squeal, stillPaused.refuel, stillPaused.crowd].every((g) => g < 1e-3), stillPaused);
+  await keys.tap('Enter');
+  await waitFor(page, () => window.__game.screen === 'race');
+  c.ok('Resume: the motors and crowd sound again', await drive(), await snd());
+
+  // hidden page: suspended, the race paused; visible again on the race menu it stays suspended until Resume (a gesture)
+  await keys.set('KeyW', true);
+  await setHidden(true);
+  await keys.set('KeyW', false);
+  const hid = await read(page, () => ({ state: window.__game.audio, screen: window.__game.screen }));
+  c.ok('Hidden page: the context is suspended and the race paused', hid.state === 'suspended' && hid.screen === 'pause', hid);
+  await setHidden(false);
+  await sleep(300);
+  const back = await read(page, () => ({ state: window.__game.audio, screen: window.__game.screen }));
+  c.ok('Visible again on the race menu: audio stays suspended (not racing)', back.state === 'suspended' && back.screen === 'pause', back);
+  await keys.tap('Enter');
+  await waitFor(page, () => window.__game.screen === 'race');
+  c.ok('Resume after hidden: the context runs and the motors sound again', await drive(), await snd());
+
+  // pagehide and freeze suspend; pageshow and resume while still racing bring the sound back without a gesture
+  for (const [away, home, target] of [['pagehide', 'pageshow', 'window'], ['freeze', 'resume', 'document']]) {
+    await read(page, ([ev, t]) => (t === 'window' ? window : document).dispatchEvent(new Event(ev)), [away, target]);
+    const gone = await read(page, () => window.__game.audio);
+    await read(page, ([ev, t]) => (t === 'window' ? window : document).dispatchEvent(new Event(ev)), [home, target]);
+    const ret = await drive();
+    c.ok(`${away}: suspended; ${home} while racing resumes it`, gone === 'suspended' && ret, { gone, back: await snd() });
+  }
+
+  // finish: the local car's motor falls silent the moment it is classified, and the results are silent
+  await read(page, () => {
+    const gm = window.__game, T = gm.T, r = gm.race, p = r.car(gm.localId), n = r.targetLaps;
+    r.cars.forEach((x, i) => { if (x !== p) x.u += 40 + i * 8; });
+    p.u = T.FINISH_S + n * T.L - 3; p.hiU = p.u; p.crossed = n; p.lapsDone = n - 1; p.sectors = 7; p.v = 16; p.mode = 'race'; p.lapValid = true;
+  });
+  await keys.set('KeyW', true);
+  await read(page, () => window.__game.advance(5));
+  await keys.release();
+  await frames(page, 3);
+  const done = await read(page, () => { const g = window.__game, p = g.race.car(g.localId); return { status: p.status, screen: g.screen, spec: g.spec.active, mix: g.motorMix[g.race.cars.indexOf(p)] }; });
+  c.ok('Finished: the local car\'s motor mix is 0 at once (no voice held at its last pitch)', done.status === 'finished' && done.mix === 0, done);
+  await toResults(page, 'results');
+  c.ok('Results: every looping gain reaches 0', await silent(), await snd());
+
+  // quit to title straight from a sounding race
+  await page.click('#o-again');
+  await waitFor(page, () => window.__game.screen === 'race');
+  await read(page, () => window.__game.advance(7));
+  const racing = await drive();
+  await keys.set('KeyW', true);
+  await read(page, () => window.__game.showTitle());
+  await keys.release();
+  c.ok('Quit to title from a live race: every looping gain reaches 0', racing && await silent(), await snd());
+  return s;
+}
+
+const SCENARIOS = { tracks, race, controlled, routing, practice, championship, touch, responsive, touchrace, reverse, service, lastchance, stall, queue, autosg, autobay, localslot, online, memory, gfxcost, netbanner, racelength, carsetup, debrief, spectate, qahook, boot, howto, titletype, titlelayout, smoke, audio };
+const USAGE = 'usage: browser-check.mjs [tracks|race|controlled|routing|practice|championship|touch|responsive|touchrace|reverse|service|lastchance|stall|queue|autosg|autobay|localslot|online|memory|gfxcost|netbanner|racelength|carsetup|debrief|spectate|qahook|boot|howto|titletype|titlelayout|smoke|audio ...] | perf | compare <a.json> <b.json>\n'
   + 'options: --dist <dir> --url <url> --commit <sha> --machine <name> --label <name> --viewport WxH --dpr N --preset low|balanced|high\n'
   + '         --seconds N --headed --channel <chrome|msedge> --out <dir> --max-minutes N';
 
