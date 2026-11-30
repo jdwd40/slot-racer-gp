@@ -3706,6 +3706,13 @@ async function debrief(run, c) {
     const n2 = await card(page);
     c.ok('Online, signed in: compared only with the compatible best (14.350 s; not another setup, layout or mode), a new PB of 0.250 s',
       n2.rows.pb?.includes(S('deb.pbNew', { d: '0.250' })) && n2.rows.pb.includes('14.350') && n2.tk === 'deb.tk.pb', n2.rows.pb);
+    // #184: a follower that was brake-checked reads "brake-checked", not "hit"; a stop converted into the late +10 s reads as converted
+    const conv = { ...base, classification: base.classification.map((x) => (x.id === 'h1' ? { ...x, timePen: 10 } : x)) };
+    await read(page, ([b, x]) => window.__game.qaNetResult({ ...b, raceId: 'qa-184', debrief: { v: 1, drivers: [x] } }, 'h1'), [conv, { ...dbf, tows: 0, forced: { towS: 0, recS: 0, penS: 0 }, hitBy: 0, brakeChecked: 1, offences: 3, stopGos: 1 }]);
+    const n184 = await card(page);
+    c.ok('Online result (#184): brake-checked listed apart from hit by others, and the stop converted into +10 s says so',
+      n184.kind === 'ok' && n184.rows.inc.includes(S('deb.incBrakeChecked', { n: 1 })) && n184.rows.inc.includes(S('deb.incHitBy', { n: 0 }))
+      && n184.rows.pen.includes(S('deb.penSgConv', { n: 1, served: 0, c: 1, s: 10 })) && n184.rows.pen.includes(S('deb.penTime', { n: 10 })), n184.rows);
     // a result from a server older than debriefs: unavailable, no figures, no takeaway, no clean-race claim
     await read(page, (b) => window.__game.qaNetResult({ ...b, raceId: 'qa-3' }, 'h1'), base);
     const n3 = await card(page);

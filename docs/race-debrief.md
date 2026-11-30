@@ -23,9 +23,10 @@ From the green light (the first step out of the countdown) until **that driver's
 | `mean` | Mean of the valid flying laps (seconds). |
 | `sd` | **Consistency**: the standard deviation of the valid flying laps in seconds (population form, the spread of the laps driven). Lower is more consistent. `null` (an em dash on the card) with fewer than two valid flying laps. |
 | `deslots`, `offS` | De-slots (`deslot` events), and the time the car spent off the slot (mode `off`) until the marshal put it back. |
-| `offences` | Collision offences **charged to this driver** (`offence` events naming it: rear-end or cut-in). |
+| `offences` | Collision offences **charged to this driver** (`offence` events naming it: rear-end, cut-in or brake check). |
 | `stopGos` | Of those, the offences that awarded stop-and-go time (`offence.stop`). |
-| `hitBy` | Offences charged to **another** driver for contact with this car (this car is the `offence.other`). Being hit is never counted as an offence of your own. |
+| `hitBy` | Offences charged to **another** driver for contact with this car (this car is the `offence.other`) for a rear-end or cut-in. Being hit is never counted as an offence of your own. |
+| `brakeChecked` | #184: brake checks charged to the car in front when this car ran into it (`offence.other` of an offence with `cause: 'brake'`). The follower made the contact but committed no offence, so it is shown as "Brake-checked by others N (their offence, not yours)", not as being hit. **Present only when non-zero** (absent reads as 0), so a summary and an envelope digest of a race without a brake check are byte for byte what they were. |
 | `served` | Stop-and-go penalties served in the box (`served` events). |
 | `tows` | Out-of-fuel tows (`tow` events). |
 | `recoveries` | Stopped-on-track recoveries (`recover` events, #69). |
@@ -41,6 +42,8 @@ From the green light (the first step out of the countdown) until **that driver's
 | `open` | `pit`, `tow` or `recover` when that visit was still under way at the driver's terminal result (closed at that moment), else `null`. |
 
 Durations are rounded to the millisecond; the card shows laps to 0.001 s and durations to 0.1 s.
+
+Under Penalties, a stop-and-go that was converted into the fixed ten-second time penalty (awarded after the last usable entrance, or queued on the final lap with too little time to serve it) is not an unserved stop: the card reads "Stop-and-go awarded N, served S, C converted to +10 s each (too late to serve)" (#184). The conversion is the only source of a classification time penalty, so C is `round(timePen / 10)` (capped at `stopGos − served`), taken from the classification the card already shows; no summary field is needed.
 
 ### Interval boundaries and overlap
 
@@ -74,7 +77,7 @@ One line, from fixed rules in a fixed order (`takeaway()` in `src/debrief.ts`), 
 7. DNF: "Did not finish after N laps".
 8. Fewer than two valid flying laps: "Valid flying laps: N — clean laps give a pace and consistency score".
 9. A classification time penalty: "+N s time penalty this race".
-10. Otherwise: "No incidents or penalties this race" when every incident count on the card is zero, being hit by others included; with any "hit by others", "No offences or penalties of your own this race".
+10. Otherwise: "No incidents or penalties this race" when every incident count on the card is zero, being hit or brake-checked by others included; with any "hit by others" or "brake-checked by others", "No offences or penalties of your own this race".
 
 Without a summary (an older result) there is **no takeaway**: a clean race is never inferred from missing metrics.
 
@@ -95,6 +98,7 @@ The static site deploys on merge; the room server is upgraded by hand later; old
 - **`PROTOCOL_VERSION` stays 2.** No message, field or snapshot changed: the only addition is an optional top-level field of the result envelope, which every client receives as opaque data.
 - **`RULES_VERSION` stays `race-core-2026.11.8`.** Collection never changes the race: the same seed and inputs give the same events and snapshots (see below), so results and personal bests stay comparable.
 - **`ENVELOPE_SCHEMA` stays 1.** `debrief` is optional and additive (`{ v: 1, drivers: DriverDebrief[] }`, completed races only); readers check `debrief.v` (`DEBRIEF_VERSION`) and every field (`readDebrief`), and treat anything missing, of another version or malformed as unavailable. A later, incompatible summary model raises `debrief.v`, not the envelope schema. The digest covers the debrief like every other field, so a stored, spooled or resent envelope is identical byte for byte; an envelope stored before #134 keeps its digest and simply has no debrief.
+- **#184 `brakeChecked`** is optional in the same way: a room server from before #184 counts a brake check against the follower in `hitBy` (the new page then shows it as "Hit by others", as before); an old page ignores the key and shows the new server's `hitBy` (rear-ends and cut-ins only). `DEBRIEF_VERSION` stays 1.
 - **No database migration.** The summary lives inside the envelope JSON already stored in `race_results`; no table, column or award changes. An older server runs against the same database unchanged.
 - **Idempotent.** The debrief is part of the one immutable envelope per race: duplicate consumption is `duplicate`, a resume or resend delivers the same envelope, and awards are computed exactly as before (they never read it).
 

@@ -307,7 +307,8 @@ export class Hud {
     const dueChip = (lap: number): string => { const d = race.dueState(p, lap); return d === 'none' ? '' : ` · ${t(`hud.dueChip.${d}`)}`; };
     const dueText = (lap: number): string => { const d = race.dueState(p, lap); return d === 'none' ? '' : t(`hud.due.${d}`); };
     if (p.sgOwed > 0 && !p.finished) chips.push(`<span class="chip red ${p.svcBreach ? '' : 'blink'}">■ ${t('hud.sgChip')}${dueChip(p.sgDue)}</span>`);
-    if (live && p.mode === 'race' && p.sgOwed <= 0 && race.pit.box >= 0) chips.push(`<span class="chip org">⏸ ${t('hud.pitQueueAdvisory')}</span>`);
+    const box = live ? boxAdvisory(race, p) : '';
+    if (box) chips.push(box);
     if (p.fuelDue > 0 && !p.finished) chips.push(`<span class="chip org">⛽ ${t('hud.fuelChip')}${dueChip(p.fuelDue)}</span>`);
     if (p.fuelReq && !p.finished) chips.push(`<span class="chip cyan">⛽ ${t('hud.fuelReq')}</span>`);
     // automatic stop-and-go: what the car is doing for the driver (the simulation decides; the HUD only reads it)
@@ -535,6 +536,17 @@ export function stallLeft(c: { stallT: number; mode: string; finished: boolean; 
 
 /** The player is in reverse gear, or still rolling backwards after leaving it. */
 export function reversing(c: { revOn: boolean; v: number }): boolean { return c.revOn || c.v < -0.05; }
+
+/**
+ * The pit queue advisory chip while another car holds the stop-and-go box (#176), naming that car (#184) so it never reads as
+ * the driver's own stop. Only for a driver on the road who owes no stop itself; '' otherwise.
+ */
+export function boxAdvisory(race: Race, p: Car): string {
+  if (p.mode !== 'race' || p.sgOwed > 0 || race.pit.box < 0) return '';
+  const holder = race.cars.find((o) => o.idx === race.pit.box);
+  if (!holder || holder === p) return '';
+  return `<span class="chip org" data-box="${holder.idx}">⏸ ${t('hud.pitQueueAdvisory', { name: escHtml(holder.name) })}</span>`;
+}
 
 /** Names can come from other players: escape before they go into markup. */
 export function escHtml(s: string): string { return s.replace(/[&<>"'`]/g, (ch) => `&#${ch.charCodeAt(0)};`); }

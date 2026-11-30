@@ -2,7 +2,7 @@
 // Ported from the scripted checks used to verify the penalty system when it was built.
 import { describe, it, expect, beforeEach, afterEach } from 'vitest';
 import * as T from '../src/track';
-import { Race, Car, PEN } from '../src/race';
+import { Race, Car, PEN, type RaceEvent } from '../src/race';
 import { LAPS } from './helpers';
 import { fresh, place, park, stepEvents, offences, msgs, seedRandom, crossLine, UP, DT, NONE, all, me } from './helpers';
 
@@ -196,15 +196,35 @@ describe('brake-checks (#182)', () => {
   });
 
   it('a third brake check after the last usable entrance becomes the time penalty', () => {
-    const run = brakingContact('straight');
-    run.front.offences = 2;
-    // circuit-1's back straight is before every entrance, so place the award beyond the final one directly
-    vi.spyOn(run.r, 'firstReachableAppr').mockReturnValue(run.r.targetLaps + 1);
-    const { front, rear, events } = brakingContact('straight', run);
-    expect(offences(events)).toEqual([expect.objectContaining({ car: front, cause: 'brake', n: 3, stop: true })]);
-    expect(front).toMatchObject({ sgOwed: 0, timePen: PEN.timeSeconds, offences: 0 });
+    // a real late-race position, no stubs (#184): on circuit-3 the inside lane has no switch left after its last one before
+    // the line, so a car there on the final lap can no longer reach any entrance before the flag, and the straight after
+    // that switch is clear enough for a brake check
+    const r = fresh('circuit-3');
+    r.cars.length = 2;
+    const [front, rear] = r.cars;
+    front.human = true; rear.human = true;
+    const position = 212 + (r.targetLaps - 1) * r.T.L;
+    let events: RaceEvent[] = [];
+    for (let k = 0; k < 3; k++) {
+      for (const c of [front, rear]) { c.crossed = r.targetLaps; c.lapsDone = r.targetLaps - 1; c.sectors = 7; }
+      place(front, position, 1, 14);
+      place(rear, position - r.T.CAR_LEN - 0.7, 1, 14);
+      if (k === 2) expect(r.firstReachableAppr(front)).toBe(r.targetLaps + 1);
+      r.events.length = 0;
+      for (let i = 0; i < 36 && !r.events.some((e) => e.type === 'bump'); i++) {
+        r.update(DT, { [front.id]: { up: false, down: true }, [rear.id]: UP });
+      }
+      events = [...r.events];
+      place(rear, front.u - 12, 1, 0); front.v = 0; stepEvents(r, 2, NONE);
+    }
+    expect(offences(events)).toEqual([expect.objectContaining({ car: front, other: rear, cause: 'brake', n: 3, stop: true })]);
+    expect(front).toMatchObject({ sgOwed: 0, timePen: PEN.timeSeconds, offences: 0, status: 'running' });
     expect(msgs(events)).toContain('msg.sgTimeLate');
     expect(rear).toMatchObject({ offences: 0, timePen: 0 });
+    // the debriefs (#184): the follower was brake-checked, not hit; the brake-checker's stop was awarded and converted
+    expect(r.debrief(rear.id)).toMatchObject({ offences: 0, hitBy: 0, brakeChecked: 3 });
+    expect(r.debrief(front.id)).toMatchObject({ offences: 3, stopGos: 1, served: 0, hitBy: 0 });
+    expect(r.debrief(front.id)).not.toHaveProperty('brakeChecked');
   });
 
   it.each(['corner', 'traffic', 'closing'] as const)('uses ordinary rear-end judging with %s', (kind) => {

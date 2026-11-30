@@ -3,6 +3,7 @@
 // summary (an older server's result) is shown as unavailable, never as zeros, and then there is no takeaway.
 import { t } from './i18n';
 import { takeaway, type DriverDebrief, type PbCompare, type ResultFacts } from './debrief';
+import { PEN } from './raceConst';
 
 export interface DebriefCard {
   /** the summary, or null when this result has none (unavailable) */
@@ -51,9 +52,11 @@ export function debriefHtml(c: DebriefCard): string {
     t('deb.incDeslots', { n: d.deslots }) + (d.deslots ? ` ${small(t('deb.incOff', { s: s1(d.offS) }))}` : ''),
     t('deb.incOffences', { n: d.offences }),
     t('deb.incHitBy', { n: d.hitBy }),
+    // #184: running into a car that brake-checked you is its offence, so it is listed apart from being hit
+    d.brakeChecked ? t('deb.incBrakeChecked', { n: d.brakeChecked }) : '',
     t('deb.incTows', { n: d.tows }),
     t('deb.incStalls', { n: d.recoveries }),
-  ].join(' · ');
+  ].filter(Boolean).join(' · ');
   const p = d.pit;
   const parts = [p.bayS > 0 ? t('deb.pitBay', { s: s1(p.bayS) }) : '', p.serveS > 0 ? t('deb.pitServe', { s: s1(p.serveS) }) : '', p.queueS > 0 ? t('deb.pitQueue', { s: s1(p.queueS) }) : ''].filter(Boolean);
   const pit = p.visits
@@ -64,8 +67,11 @@ export function debriefHtml(c: DebriefCard): string {
     d.tows ? `${t('deb.towTime', { n: d.tows, s: s1(fo.towS) })}${fo.penS > 0 ? ` ${small(t('deb.includes', { list: t('deb.towPen', { s: s1(fo.penS) }) }))}` : ''}` : '',
     d.recoveries ? t('deb.recTime', { n: d.recoveries, s: s1(fo.recS) }) : '',
   ].filter(Boolean).join(' · ')) : '';
+  // #184: a stop awarded too late to serve (or queued too late on the final lap) became the fixed time penalty: the only source
+  // of time penalties, so the classification's timePen says how many of the stops awarded were converted, not left unserved
+  const conv = Math.max(0, Math.min(d.stopGos - d.served, Math.round(f.timePen / PEN.timeSeconds)));
   const pen = [
-    d.stopGos ? t('deb.penSg', { n: d.stopGos, served: d.served }) : '',
+    d.stopGos ? t(conv ? 'deb.penSgConv' : 'deb.penSg', { n: d.stopGos, served: d.served, c: conv, s: PEN.timeSeconds }) : '',
     f.timePen > 0 ? t('deb.penTime', { n: f.timePen }) : '',
   ].filter(Boolean).join(' · ') || t('deb.penNone');
   const open = d.open ? `<p class="deb-open">${small(t(`deb.open.${d.open}`))}</p>` : '';
