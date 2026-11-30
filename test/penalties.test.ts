@@ -18,7 +18,7 @@ function hit(r: Race, A: Car, B: Car, u = 40) {
 function separate(r: Race, A: Car, B: Car) { place(B, A.u - 6, 1, 10); stepEvents(r, 2); }
 
 describe('offence escalation', () => {
-  it('warns twice, then issues a stop-and-go, then adds stop time', () => {
+  it('warns twice per stop-and-go and ignores new offences until it is served', () => {
     const r = fresh(); park(r);
     const A = r.cars[2], B = r.cars[3];
     let o = hit(r, A, B);
@@ -36,12 +36,25 @@ describe('offence escalation', () => {
     expect(due).toBe(r.apprLap(B));
     expect(B.sgDeferred).toBe(false);
 
-    // more stop time keeps the earliest deadline and the unused deferral
+    expect(B.offences).toBe(0);
     separate(r, A, B); o = hit(r, A, B);
-    expect(o[0]).toMatchObject({ n: 4, stop: true });
-    expect(B.sgOwed).toBe(2 * PEN.stopSeconds);
+    expect(o).toHaveLength(0);
+    expect(B.sgOwed).toBe(PEN.stopSeconds);
+    expect(B.timePen).toBe(0);
     expect(B.sgDue).toBe(due); expect(B.sgDeferred).toBe(false);
     expect(A.offences).toBe(0);
+
+    place(B, T.PEN_S, -1, 0);
+    B.mode = 'pitlane'; B.d = T.pitD(T.PEN_S);
+    r.pit.grant('box', B);
+    r.servePenalty(B, T.PEN_S, PEN.stopSeconds);
+    expect(B.sgOwed).toBe(0);
+    for (const n of [1, 2, 3]) {
+      separate(r, A, B); o = hit(r, A, B);
+      expect(o[0]).toMatchObject({ n, stop: n === 3 });
+    }
+    expect(B.offences).toBe(0);
+    expect(B.sgOwed).toBe(PEN.stopSeconds);
   });
 
   it('counts continuous contact as a single incident', () => {
@@ -127,6 +140,39 @@ describe('attribution', () => {
     expect(blamed).toContain(3);
     expect(blamed).not.toContain(2);
     expect(blamed).not.toContain(1);
+  });
+});
+
+describe('possible brake-checks', () => {
+  function brakingContact(kind: 'straight' | 'corner' | 'traffic' | 'closing') {
+    const r = fresh();
+    const [front, rear, traffic] = r.cars;
+    r.cars.length = kind === 'traffic' ? 3 : 2;
+    front.human = true; rear.human = true;
+    const straight = r.T.SEGS[6]; // Clubman Park's back straight
+    const position = kind === 'corner' ? straight.s0 + straight.len - 4 : straight.s0 + 5;
+    place(front, position, 1, 14);
+    place(rear, position - r.T.CAR_LEN - 0.7, 1, kind === 'closing' ? 18 : 14);
+    if (kind === 'traffic') { place(traffic, position + 6, 1, 7); traffic.human = true; }
+    rear.offences = 2;
+    for (let i = 0; i < 36 && !r.events.some((e) => e.type === 'bump'); i++) {
+      r.update(DT, { [front.id]: { up: false, down: true }, [rear.id]: UP });
+    }
+    return { r, front, rear };
+  }
+
+  it('privately warns the lead driver and protects the follower from a third strike', () => {
+    const { r, front, rear } = brakingContact('straight');
+    expect(r.events.some((e) => e.type === 'bump')).toBe(true);
+    expect(r.events.filter((e) => e.type === 'msg' && e.text === 'msg.brakeCheck')).toMatchObject([{ to: front.id }]);
+    expect(offences(r.events)).toHaveLength(0);
+    expect(rear).toMatchObject({ offences: 2, sgOwed: 0, lapValid: false });
+  });
+
+  it.each(['corner', 'traffic', 'closing'] as const)('uses ordinary rear-end judging with %s', (kind) => {
+    const { r, rear } = brakingContact(kind);
+    expect(msgs(r.events)).not.toContain('msg.brakeCheck');
+    expect(offences(r.events)[0]).toMatchObject({ car: rear, n: 3, stop: true });
   });
 });
 

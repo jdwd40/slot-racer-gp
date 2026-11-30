@@ -1,6 +1,8 @@
 # Service obligations, deferral and disqualification
 
-A stop-and-go stays owed until it is served. A pit visit the player puts back a lap must be made on that lap. If a deadline is missed, or a stop is still owed when the car finishes, the car is **disqualified when it crosses the line at the end of its final lap**. Unserved stops are no longer turned into time penalties. Lane routing is in [pit routing](pit-routing.md). The player's stop is driven automatically: see [automatic stop-and-go](auto-stop-go.md). Recovery by reversing is in [reverse](reverse.md).
+Three separate at-fault contacts earn a three-second stop-and-go. The first two contacts give warnings. The strike count clears at the third and pauses while the stop is owed. The next at-fault contact after service starts a fresh count. If a driver skips a compulsory stop and misses its deadline, they are disqualified at the flag. The timing exceptions are below. Lane routing is in [pit routing](pit-routing.md) and the automatic controller is in [automatic stop-and-go](auto-stop-go.md).
+
+The simulation checks for possible brake-checks when a human driver starts braking at racing speed on a clear straight, with a close follower who was travelling at a similar speed. If they make a counted contact within 0.4 seconds, the lead driver receives a private warning and the follower avoids a strike. Corners and their approaches, squeeze sections, pit assistance, traffic in front and unsafe lane changes use ordinary judging.
 
 ## Visit reasons
 
@@ -20,7 +22,7 @@ Laps and approaches are numbered so that the pit entrance on lap *n* is approach
 
 - **Lap** is `crossed`, which only increases. A deadline "by the end of lap *n*" is judged at the forward timing-line crossing that makes `crossed` reach *n* + 1.
 - **Approach** is `Race.apprLap()`, counted from `hiU`, the furthest distance the car has ever reached. Reversing over the entrance, a de-slot re-slot behind it, a tow or a pause can never bring an approach back.
-- **A new stop-and-go** is due on the first entrance the car can still make (`firstReachableAppr()`): the one physically ahead of it, or the one after if `reachablePitEntry()` says that one is already out of reach, but never earlier than its current approach (`apprLap()`). So a car that reversed back short of an entrance it had already passed is due on the next lap's entrance, not one lap later still. **More stop time** from a later offence adds seconds and keeps the existing deadline and deferral.
+- **A new stop-and-go** is due on the first entrance the car can still make (`firstReachableAppr()`): the one physically ahead of it, or the one after if `reachablePitEntry()` says that one is already out of reach, but never earlier than its current approach (`apprLap()`). So a car that reversed back short of an entrance it had already passed is due on the next lap's entrance, not one lap later still.
 - **A committed fuel stop** is due on the lap after the one it was deferred from.
 
 At the crossing that ends lap *n*, for each obligation due by then and still owed:
@@ -51,7 +53,7 @@ Every path to a missed-deadline DQ gets a warning that names the DQ on the due l
 | Fuel request driven past on the override (a committed fuel stop) | `msg.fuelOverride` at that entrance | `msg.pitThisLap` | `msg.routeInsideDq` | `msg.breachFuel` |
 | Fuel request deferred with N | `msg.deferred` | `msg.pitThisLap` | `msg.routeInsideDq` | `msg.breachFuel` |
 | Due on the final lap | As above | `msg.finalLap`, then `msg.pitThisLap` or `msg.sgLastLapFinal`, so the DQ warning is the toast left on screen. A stop-and-go awarded during the final lap gets its offence toast ("before the flag — final lap, no deferral") at once instead | `msg.routeInsideDq` | None: `msg.dq.fuel` or `msg.dq.stopGo` at the flag |
-| Stop-and-go awarded after the last usable entrance | None | Not applicable: `msg.sgLate` and the `NO ENTRY LEFT · DQ AT FLAG` chip, at once | Not applicable | `msg.dq.stopGo` at the flag |
+| Stop-and-go awarded after the last usable entrance | None | `msg.sgTimeLate` at the award | No pit visit required | Ten seconds added to the result |
 
 - The HUD keeps one toast, so at a crossing that posts several messages the player sees the last one. The order is: `msg.finalLap` ("Final lap!"), then the deadline judgement (`msg.sgLastLap*`, or `msg.breachSg` / `msg.breachFuel`), then `msg.pitThisLap`. So a DQ-worded message always ends up on screen. Before the review of #65, `msg.finalLap` came after the deadline judgement and hid `msg.sgLastLapFinal` when a stop-and-go was automatically deferred onto the final lap. The tests assert that each warning is the last message of its simulation step.
 - `msg.sgLastLap` is "Stop-and-go not served — last chance: serve it this lap or be disqualified". The words "or be disqualified" were added in #65. `msg.sgLastLapFinal` and `msg.deferred` already named the DQ.
@@ -86,11 +88,11 @@ A human car left stopped on the racing lane for 3 s, when it is not queued, held
 
 ### Occupied box
 
-If another car is in the stop-and-go box or holds its reservation (see [pit queues](pit-queue.md)), the car still routes in and queues by default. While another lap remains and the deferral is unused, the status line says "box occupied — queue, or defer one lap", and Defer is offered. On the final lap it says "queue: final lap, no deferral". A manual lane override cannot waive the stop.
+If another car is in the stop-and-go box or holds its reservation (see [pit queues](pit-queue.md)), the car still routes in and queues by default. The box serves one car at a time in physical pit order. Other drivers see the award and a pit queue advisory while the box is reserved. Drivers who need to pit still can and join the same queue. While another lap remains and the deferral is unused, Defer is offered. On the final lap, the car queues. A manual lane override cannot waive the stop.
 
-### Late awards
+### Time penalties
 
-A stop-and-go awarded after the final lap's last reachable entrance (`sgDue > race.targetLaps`, the race's own lap target: 5, 13 or 26, [race-length.md](race-length.md)) is still owed. The player is told at once (`msg.sgLate`), and the chip reads `NO ENTRY LEFT · DQ AT FLAG`. Reversing back to the entrance before the line and serving it is allowed under the normal reverse rules, and then the car finishes normally.
+A stop-and-go awarded after the final lap's last reachable entrance converts to a ten-second result penalty. The same conversion applies on the final lap if a car is physically queued behind an occupied penalty box and the finish window or race clock is too short to serve the stops and reach the line. The car still waits for the lane to clear and must physically reach the flag within the race limit to be classified. Any fuel stop debt and any earlier breach stay in force. A car already owing a stop may still reverse to a missed entrance before crossing the line when [the reverse rules](reverse.md) allow it.
 
 ## The finish
 
@@ -154,7 +156,7 @@ Browser setup: headless Chromium 156.0.8078.4, Linux 7.0.0-42-generic x64, Node 
 
 - **Optional requests:** never requested, missed without an override, cancelled, still armed at the flag.
 - **Deferring:** the first deferral and its re-arm, a second N, P bringing the route back, P refused, the lane override as a deferral, the final lap, practice, the pit lane, and de-slot or tow.
-- **The box:** occupied before and on the final lap, a used deferral, added stop time, continuous service, a late award and recovering it by reversing.
+- **The box:** occupied before and on the final lap, a used deferral, continuous service, recovery by reversing before the line, and time penalties for late awards or final-lap queues at the race limit.
 - **Fuel service:** drive-through, entering the bay, departure-ready time with a full tank, a tow, combined service, service after the breach.
 - **The final crossing:** service before the line, a deadline on the final lap, same-step ordering, practice.
 - **Robustness:** reversing, re-slots, pause and a fresh race.

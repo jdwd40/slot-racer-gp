@@ -13,6 +13,7 @@ export const PEN = {
   cutInWindow: 1.0,    // seconds after completing a lane change in which the changer is blamed for contact from behind
   chainWindow: 0.5,    // seconds after being hit from behind in which a car is not blamed for being pushed into the next one
   stopSeconds: 3,      // stationary time for one stop-and-go
+  timeSeconds: 10,     // fixed result penalty in lieu of the stop and its pit-lane time
   minEntryDist: 6,     // an entrance closer than this (in the outside lane) is already unreachable
 };
 

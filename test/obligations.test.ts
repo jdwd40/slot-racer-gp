@@ -208,15 +208,15 @@ describe('stop-and-go and the box', () => {
     expect(P.sgOwed).toBe(PEN.stopSeconds); expect(P.pitReq).toBe(true);
   });
 
-  it('a deferred stop-and-go cannot be deferred again, and added stop time keeps the earliest deadline', () => {
+  it('a deferred stop-and-go cannot be deferred again, and another contact keeps the original stop', () => {
     const { r, P, rival } = solo(3);
     award(r, P, rival);
     r.requestDefer(me(r).id);
     expect([P.sgDue, P.sgDeferred]).toEqual([4, true]);
     passEntrance(r, P, 3, OUTSIDE); stepEvents(r, 1, UP);
     expect(r.deferBlock(P)).toBe('used');
-    award(r, P, rival); // a fourth offence: more stop time only
-    expect([P.sgOwed, P.sgDue, P.sgDeferred]).toEqual([2 * PEN.stopSeconds, 4, true]);
+    r.offence(P, rival, 'rear');
+    expect([P.offences, P.sgOwed, P.sgDue, P.sgDeferred, P.timePen]).toEqual([0, PEN.stopSeconds, 4, true, 0]);
     const ev = crossLine(r, P, 4);
     expect(P.svcBreach).toBe('stopGo');
     expect(msgs(ev)).toContain('msg.breachSg');
@@ -234,23 +234,24 @@ describe('stop-and-go and the box', () => {
     expect(ev.some((e) => e.type === 'served')).toBe(true);
   });
 
-  it('a stop-and-go awarded after the last reachable entry stays owed, says so at once, and disqualifies at the flag', () => {
+  it('a stop-and-go awarded after the last reachable entry is converted to result time once', () => {
     const { r, P, rival } = solo(LAPS);
     P.u = LAPS * T.L + T.PIT_IN0 + 2; P.hiU = P.u; // on the pit straight, past the final entrance
     award(r, P, rival);
-    expect(P.sgDue).toBe(LAPS + 1);
-    expect(r.dueState(P, P.sgDue)).toBe('late');
-    expect(msgs(r.events)).toContain('msg.sgLate');
+    expect(P).toMatchObject({ sgDue: 0, sgOwed: 0, timePen: PEN.timeSeconds, pitReq: false, offences: 0 });
+    expect(msgs(r.events)).toContain('msg.sgTimeLate');
     const ev = crossLine(r, P, LAPS);
-    expect(P.status).toBe('dq'); expect(P.dqReason).toBe('stopGo');
-    expect(ev.filter((e) => e.type === 'dq')).toHaveLength(1);
+    expect(P.status).toBe('finished');
+    expect(ev.filter((e) => e.type === 'finish')).toHaveLength(1);
+    expect(r.results().find((row) => row.car === P)?.time).toBeCloseTo(P.finishTime + PEN.timeSeconds);
   });
 
-  it('the late stop can still be recovered by reversing to the entrance and serving it before the line', () => {
+  it('an already owed stop can still be recovered by reversing to the entrance and serving it before the line', () => {
     const { r, P, rival } = solo(LAPS);
-    place(P, LAPS * T.L + T.PIT_IN0 + 1.5, OUTSIDE, 0); P.crossed = LAPS; P.lapsDone = LAPS - 1;
+    place(P, LAPS * T.L + T.PIT_IN0 - 20, OUTSIDE, 0);
     award(r, P, rival);
-    expect(P.sgDue).toBe(LAPS + 1);
+    expect(P.sgDue).toBe(LAPS);
+    place(P, LAPS * T.L + T.PIT_IN0 + 1.5, OUTSIDE, 0);
     for (let i = 0; i < 120 && !P.revOn; i++) stepEvents(r, 1, BRAKE);
     // backed up short of the entrance, the automatic entry takes over: Brake still held neither reverses nor stops it
     for (let i = 0; i < 600 && P.mode !== 'pitlane'; i++) stepEvents(r, 1, BRAKE);

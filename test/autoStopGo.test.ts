@@ -36,9 +36,9 @@ function inPit(c: Car, s: number, v = 0, lap = LAP): void {
   c.mode = 'pitlane'; c.d = T.pitD(s); c.crossed = s >= T.FINISH_S ? lap + 1 : lap; c.lapsDone = c.crossed - 1;
 }
 /** A third offence: a stop-and-go of PEN.stopSeconds, due on the first entrance the car can still make. */
-function award(r: Race, P: Car, rival: Car, secs = PEN.stopSeconds): void {
+function award(r: Race, P: Car, rival: Car): void {
   P.offences = 2;
-  for (let k = 0; k < secs / PEN.stopSeconds; k++) r.offence(P, rival, 'rear');
+  r.offence(P, rival, 'rear');
   r.events.length = 0;
 }
 /** An AI car owing a stop with a deadline well away. */
@@ -160,9 +160,9 @@ describe('every circuit, both lanes, no manual Brake', () => {
 describe('the box', () => {
   it('stops accurately in a clear box and holds still for the whole stop, for several stop durations', () => {
     for (const secs of [3, 6, 9]) {
-      const { r, P, rival } = setup();
+      const { r, P } = setup();
       approach(r, P, 30, -1, 14);
-      award(r, P, rival, secs);
+      P.sgOwed = secs; P.sgDue = r.firstReachableAppr(P); r.syncRoute(P);
       expect(P.sgOwed).toBe(secs);
       run(r, UP, 20, () => P.sgServing);
       expect(Math.abs(T.gapS(r.s(P), T.PEN_S))).toBeLessThan(AUTO.stopTol + 0.05);
@@ -173,16 +173,16 @@ describe('the box', () => {
     }
   });
 
-  it('accumulated stop time is served in full, and more time awarded on the approach adds to it', () => {
+  it('serves the original stop in full when a new contact happens during the automatic approach', () => {
     const { r, P, rival } = setup();
     approach(r, P, 60, -1, 14);
     award(r, P, rival);
     run(r, driver(UP), 10, () => P.sgCtl);
-    r.offence(P, rival, 'rear');                 // a fourth offence before the box: 3 s more, same deadline
-    expect([P.sgOwed, P.sgDue]).toEqual([2 * PEN.stopSeconds, LAP]);
+    r.offence(P, rival, 'rear');
+    expect([P.offences, P.sgOwed, P.sgDue]).toEqual([0, PEN.stopSeconds, LAP]);
     run(r, UP, 20, () => P.sgServing);
     const { still } = stationaryInBox(r, UP, 10);
-    expect(still).toBeGreaterThanOrEqual(2 * PEN.stopSeconds - 2 * DT);
+    expect(still).toBeGreaterThanOrEqual(PEN.stopSeconds - 2 * DT);
     expect(P.sgOwed).toBe(0);
   });
 

@@ -1,6 +1,6 @@
 import { ONLINE_ENABLED, afterProtocolRefusal, afterRetry, behindHtml, outdatedHtml, probeOnline, startRecheck, type OnlineStatus } from './online';
 import * as T from './track';
-import { Race, Car, RaceEvent, DRIVERS, PEN, SOLO_ID, DriverId, RosterEntry } from './race';
+import { Race, Car, RaceEvent, DRIVERS, SOLO_ID, DriverId, RosterEntry } from './race';
 import { lengthOr, type RaceLengthId } from './raceLength';
 import { DEFAULT_SETUP, setupOr, type SetupId } from './carSetup';
 import { bayPaints, type BayPaint } from './bays';
@@ -554,17 +554,14 @@ function handle(e: RaceEvent): void {
     case 'deslot': if (isMe(e.car) || dist2(e.car) < 600) sfx.crash(); break;
     case 'switch': if (isMe(e.car) || dist2(e.car) < 200) sfx.click(); break;
     case 'offence': {
-      if (!isMe(e.car)) { if (e.stop) hud.toast(t('pen.aiStop', { name: e.car.name }), 'info'); break; }
+      if (!isMe(e.car)) { if (e.stop && e.car.sgOwed > 0) hud.toast(t('pen.otherStop', { name: e.car.name }), 'info'); break; }
       const reason = t(e.cause === 'cut' ? 'pen.reasonCut' : 'pen.reasonRear', { name: carLabel(e.other, localId) });
       if (e.n === 1) { hud.toast(t('pen.warn1', { reason }), 'warn'); sfx.beep(); }
       else if (e.n === 2) { hud.toast(t('pen.warn2', { reason }), 'bad'); hud.goFlash(t('pen.flashFinal')); sfx.bad(); }
-      else if (e.n === 3 || e.car.sgOwed <= PEN.stopSeconds) {
-        const late = e.car.sgDue > race.targetLaps;
-        // a late award's consequence arrives as its own race message
-        if (!late) hud.toast(t('pen.stop', { reason, due: t(e.car.sgDue >= race.targetLaps ? 'pen.due.final' : e.car.sgDue > race.apprLap(e.car) ? 'pen.due.next' : 'pen.due.due') }), 'bad');
+      else if (e.stop && e.car.sgOwed > 0) {
+        hud.toast(t('pen.stop', { reason, due: t(e.car.sgDue >= race.targetLaps ? 'pen.due.final' : e.car.sgDue > race.apprLap(e.car) ? 'pen.due.next' : 'pen.due.due') }), 'bad');
         hud.goFlash(t('pen.flashStop')); sfx.bad();
       }
-      else { hud.toast(t('pen.stopAdd', { n: PEN.stopSeconds, reason }), 'bad'); sfx.bad(); }
       break;
     }
     case 'served': if (!isMe(e.car)) hud.toast(t('pen.aiServed', { name: e.car.name }), 'info'); break;

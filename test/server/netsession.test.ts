@@ -2,7 +2,7 @@
 // mirror/interpolation the race screen draws from. Race time runs SCALE x faster (SLOTRUSH_TIME_SCALE, refused in production).
 import { describe, it, expect, beforeAll, afterAll } from 'vitest';
 import WebSocket from 'ws';
-import { Race, type RaceSnapshot } from '../../src/race';
+import { PEN, Race, type RaceSnapshot } from '../../src/race';
 import type { SocketCtor } from '../../src/net/client';
 import { NetSession, loadSeat, type KV, type ResultView, type EndReason } from '../../src/net/session';
 import { SnapBuffer, applySnapshot, localEvent, mirrorRace } from '../../src/net/mirror';
@@ -261,7 +261,7 @@ describe('NetSession against the real server', () => {
     await until(() => a2.ends.includes('left'));
   }, 90000);
 
-  it('a stop-and-go awarded on the final lap after the last pit entrance is a DQ in every client\'s standings', async () => {
+  it('a late stop-and-go appears as a time penalty on both clients', async () => {
     const a = player(), b = player(new MemKV(), 0.95);
     await a.s.create('A', 'multiplayer', { track: 'circuit-1' });
     await b.s.join(a.s.room!.code, 'B'); b.s.ready(true);
@@ -273,13 +273,13 @@ describe('NetSession against the real server', () => {
     // the server's race: wait until A is on its last lap with the last entrance behind it, then three offences
     await until(() => !room.race || (A.lapsDone === 12 && A.mode === 'race' && room.race.apprLap(A) > 13), 60000);
     for (let k = 0; k < 3; k++) room.race!.offence(A, B, 'rear');
-    expect(A.sgDue).toBeGreaterThan(13);
+    expect(A).toMatchObject({ sgOwed: 0, sgDue: 0, timePen: PEN.timeSeconds });
     await until(() => a.results.length > 0 && b.results.length > 0, 60000);
     for (const p of [a, b]) {
       const row = p.results[0].r.classification!.find((x) => x.id === a.s.me)!;
-      expect(row.status).toBe('dq');
-      expect(row.pos).toBeNull();
-      expect(p.race!.final!.find((x) => x.id === a.s.me)!.status).toBe('dq');
+      expect(row).toMatchObject({ status: 'finished', timePen: PEN.timeSeconds, dqReason: null });
+      expect(row.time).toBeCloseTo(A.finishTime + PEN.timeSeconds);
+      expect(p.race!.final!.find((x) => x.id === a.s.me)).toMatchObject(row);
     }
     expect(a.results[0].r.digest).toBe(b.results[0].r.digest);
     a.s.leave(); b.s.leave();

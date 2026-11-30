@@ -14,6 +14,7 @@ import { REV, REV_CAP } from './reverse';
 import * as squeeze from './squeeze';
 import { SQUEEZE } from './squeeze';
 import * as recover from './recover';
+import { BrakeChecks, collisionOffence, convertQueuedStop } from './collisionPenalties';
 
 // No lap count lives here: each Race takes its target from an allowlisted preset (src/raceLength.ts, #132), as `race.targetLaps`.
 // Drive, top speed, drag and grip are not here either: each car has its own setup preset (src/carSetup.ts, #133, Car.setup).
@@ -972,6 +973,8 @@ export class Race {
     this.pit.update();
     // a car out of the pits inside the squeeze joins the queue when it safely can, also decided before any car moves (#110)
     this.joinSqueezeWaiting();
+    this.brakeChecks.observe(this, inputs);
+    convertQueuedStop(this);
     for (const c of this.cars) this.stepCar(c, dt, this.inputOf(c, inputs));
     // after every car has moved and before any touch: who is held out of traffic for an away driver this step (#74)
     away.awayUpdate(this, dt);
@@ -1538,10 +1541,7 @@ export class Race {
       c.sgServing = true;
       c.sgServed += dt;
       if (c.sgServed >= c.sgOwed) {
-        c.sgOwed = 0; c.sgServed = 0; c.sgServing = false; c.sgDue = 0; c.sgDeferred = false;
-        this.endPenaltyRoute(c);
-        // a penalty-only visit is driven on to the pit exit; a fuel visit is handed back here, at the box, for its bay
-        if (c.human) c.sgLeave = !c.pitFuel;
+        this.clearStopGo(c);
         this.emit({ type: 'served', car: c });
         this.pmsg(c, 'msg.penServed', 'good');
       }
@@ -1553,6 +1553,12 @@ export class Race {
 
   /** The stop-and-go is settled: a request that existed only for it ends, a chosen fuel stop carries on. */
   endPenaltyRoute(c: Car): void { if (c.pitPenaltyOnly) this.clearPitIntent(c); }
+
+  clearStopGo(c: Car): void {
+    c.sgOwed = 0; c.sgServed = 0; c.sgServing = false; c.sgDue = 0; c.sgDeferred = false;
+    this.endPenaltyRoute(c);
+    if (c.human && c.mode === 'pitlane') c.sgLeave = !c.pitFuel;
+  }
 
   /**
    * The first approach this car can still be served at: the entrance physically ahead of it (or the one after, if that is
@@ -1618,23 +1624,9 @@ export class Race {
     this.emit({ type: 'finish', car: c, pos });
   }
 
-  /** one attributed offence: warning, final warning, then stop-and-go (plus more stop time while one is outstanding) */
+  /** One attributed offence toward the next stop-and-go. */
   offence(c: Car, other: Car, cause: 'rear' | 'cut'): void {
-    c.offences++;
-    const stop = c.offences >= 3;
-    if (stop) {
-      // a fresh stop-and-go is due on the first entrance the car can still make; more stop time keeps the existing deadline
-      const first = c.sgOwed <= 0;
-      if (first) { c.sgDue = this.firstReachableAppr(c); c.sgDeferred = false; c.sgServed = 0; }
-      c.sgOwed += PEN.stopSeconds;
-      if (c.human) {
-        if (first) c.routeHold = -1;
-        this.syncRoute(c);
-        // awarded after the last entrance it could be served at: still owed, and the consequence is shown now
-        if (first && c.sgDue > this.targetLaps && !c.finished && !this.practice) this.pmsg(c, 'msg.sgLate', 'bad');
-      }
-    }
-    this.emit({ type: 'offence', car: c, other, n: c.offences, cause, stop });
+    collisionOffence(this, c, other, cause);
   }
 
   /** Judge a fresh rear-end impact (rear closing on front faster than PEN.impactRel) and attribute it. */
@@ -1656,12 +1648,15 @@ export class Race {
     rear.lapValid = false; front.lapValid = false;                         // collision-affected laps never set records
     if (pushed) return;
     const cutIn = front.change !== null || front.cutT > 0;                 // front moved into our lane just now
-    if (cutIn) this.offence(front, rear, 'cut'); else this.offence(rear, front, 'rear');
+    if (cutIn) this.offence(front, rear, 'cut');
+    else if (this.brakeChecks.matches(this, front, rear)) this.pmsg(front, 'msg.brakeCheck', 'warn');
+    else this.offence(rear, front, 'rear');
   }
 
   // ---------------------------------------------------------------- collisions
   /** pairs currently in contact (indexed a.idx*4+b.idx, a<b): a new incident needs clear separation first */
   touching: boolean[] = [];
+  private brakeChecks = new BrakeChecks();
   /** diagnostics for tuning: defensive decisions made / executed / rejected for safety / rejected for no gap */
 
   collide(): void {

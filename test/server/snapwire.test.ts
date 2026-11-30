@@ -449,7 +449,7 @@ describe('the room server streams v2 states', () => {
     expect(back.dec.stats).toMatchObject({ gaps: 0, noStatic: 0 });
   });
 
-  it('same seed and inputs give the same result digest as before the wire change (race results unchanged)', () => {
+  it('same seed and inputs give the pinned result regardless of snapshot delivery or race pacing', () => {
     // inputs scripted by tick (never read from snapshots), so the result is a function of the seed and inputs alone. The
     // digest covers the whole envelope except its random ids and the protocol number; pinned on main before #67 (1b2f865, rules
     // race-core-2026.11.3: 00ce7abd…acfc0). Re-pinned for #74, whose only change here is the rules version string inside the
@@ -469,7 +469,8 @@ describe('the room server streams v2 states', () => {
     // #135 (pacing): both seats stay connected, so once both humans are done the AI field now finishes at wall-clock pace
     // instead of the accelerated run-on. `runon` forces the old pacing: it still gives every pinned digest byte for byte, and
     // the envelope at wall-clock pace differs from it in exactly one field, the wall time it was finished at (times.finishedAt):
-    // the classification, laps, debriefs, race time and ticks are the same
+    // the classification, laps, debriefs, race time and ticks are the same. Rules 11.9 change collision penalties,
+    // so the fixture has new result digests and a new tick count for both pacing paths.
     const run = (pace: 'auto' | 'runon' = 'runon') => {
       const h = harness({}, 4242);
       const peers = [new FakePeer(), new FakePeer()];
@@ -509,9 +510,9 @@ describe('the room server streams v2 states', () => {
     expect(b).toEqual(a);
     const { env: envA, ...pinA } = a;
     expect(pinA).toEqual({
-      digest: '7ae0d802fad4c5c12aea426e22de1bbbbd7f4a6bfe70e77cb80ff41e1a99de2b', outcome: 'completed', ticks: 18031,
-      withoutDebrief: 'fa2c3efc136b23dfa92190b42be59f150f29db02eb294674daccb89668efce55',
-      withoutLength: '3fc80036feb8faedd8c8c6faca71d2fa7e622ad6ccf168dcab02bf4f95f68629',
+      digest: '288f1343bb217785c4938132f23a1165dce2defdd9e60939f845b0bb94c173e8', outcome: 'completed', ticks: 16192,
+      withoutDebrief: '4f3a55ff6ae638d07263c295b2041e8a7d3c57b886da34aa2fd4befb528bf890',
+      withoutLength: 'e0d1e5a7856861631c4e5ea7410087bfe8c353efe2153da3a6858f313710a52d',
     });
     // #135: the same race at wall-clock pace (both finishers connected): only the finish wall time moves, and later
     const { env: envL, ...pinL } = run('auto');
@@ -519,8 +520,8 @@ describe('the room server streams v2 states', () => {
     const { finishedAt: atL, ...restL } = envL as { finishedAt: string };
     expect(restL).toEqual(restA);
     expect(Date.parse(atL)).toBeGreaterThan(Date.parse(atA));
-    expect(pinL.ticks).toBe(18031);
-    expect(pinL.digest).toBe('ee772cedc3948411b2c36fa7f7bcfe25bae15a837f067451d05937f9ca78e042');
+    expect(pinL.ticks).toBe(16192);
+    expect(pinL.digest).toBe('064d50efd95cc59f117959801f24b694784943fcf1c04fe024abcda1fc50e864');
   });
 });
 
