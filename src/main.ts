@@ -5,15 +5,15 @@ import { lengthOr, type RaceLengthId } from './raceLength';
 import { DEFAULT_SETUP, setupOr, type SetupId } from './carSetup';
 import { bayPaints, type BayPaint } from './bays';
 // the 3D view and Three.js are a separate chunk (#147): type-only here, loaded with import() by loadView below
-import type { View3D } from './view3d';
-import { Hud, fmt, carLabel, escHtml, type SpecView } from './hud';
+import type { View3D, CarsFrame } from './view3d';
+import { Hud, fmt, carLabel, escHtml, type SpecView, type HudExtra } from './hud';
 import { Spectator, shouldSpectate } from './spectate';
 import { NET_STALL_MS, Sfx, bindPageAudio } from './audio';
 import { createSoundToggle } from './soundPref';
 import { t } from './i18n';
 import * as R from './records';
 import { GhostRecorder, GhostPlayer } from './ghost';
-import { FixedStepper, STEP, MAX_GAP, Pose, blendPose } from './timing';
+import { FixedStepper, STEP, MAX_GAP, Pose, blendPose, copyPose } from './timing';
 import { PresetId, pixelRatioFor, savedPreset, savePreset } from './graphics';
 import { AutoQuality } from './autoQuality';
 import { NetSession, loadSeat, refusalText, type Conn, type ResultView, type EndReason } from './net/session';
@@ -43,7 +43,8 @@ T.setTrack(savedTrack());
 // ------------------------------------------------------------ renderer / scene
 const app = document.getElementById('app')!;
 /** The game's box: the canvas, HUD and menus all fill it, so they cannot drift apart. CSS sizes it to the dynamic viewport. */
-const viewSize = (): { w: number; h: number } => ({ w: app.clientWidth || window.innerWidth, h: app.clientHeight || window.innerHeight });
+/** `out` (#187): frame() reads the size into one reused object; ControlsAnchor keeps its own copy */
+const viewSize = (out = { w: 0, h: 0 }): { w: number; h: number } => { out.w = app.clientWidth || window.innerWidth; out.h = app.clientHeight || window.innerHeight; return out; };
 let vp = viewSize();
 let preset = savedPreset();
 // watches the first seconds of each race and drops to Low once on a device that cannot keep up (#66, src/autoQuality.ts)
@@ -112,6 +113,9 @@ const stepper = new FixedStepper();
 const poseOf = ({ x, y, z, h, roll, pitch }: Car): Pose => ({ x, y, z, h, roll, pitch });
 /** each car's placement before the latest simulation step; drawing blends from here to the live state */
 let prevPoses = race.cars.map(poseOf);
+/** #187: the per-frame drawn poses, and the Pose each car blends into, reused frame after frame (rebuilt with the race) */
+const framePoses: Pose[] = [];
+let blendInto = race.cars.map(poseOf);
 /** Bays are painted from the race's owners (Car.bayHome): the player's in the chosen livery, with its number and tag. */
 let bayPaint: BayPaint[] = [];
 /** The car models and bay paint for the current race (models only once the 3D view is there: it builds them itself then). */
@@ -120,7 +124,7 @@ function rebuildVisuals(): void {
   view?.rebuildCars(race, isMe, bayPaint);
 }
 rebuildVisuals();
-function setRace(r: Race): void { endSpectate(); myDoneT = null; race = r; autoQuality.beginRace(); view?.resetArrows(); lastCrossed = 0; prevPoses = race.cars.map(poseOf); stepper.rebase(); rebuildVisuals(); }
+function setRace(r: Race): void { endSpectate(); myDoneT = null; race = r; autoQuality.beginRace(); view?.resetArrows(); lastCrossed = 0; prevPoses = race.cars.map(poseOf); blendInto = race.cars.map(poseOf); stepper.rebase(); rebuildVisuals(); }
 
 // practice ghost + records
 const recorder = new GhostRecorder();
@@ -140,7 +144,8 @@ let champRoundSaved = false;
 /** true while the player's car is on the lower level of a crossing */
 function playerUnderBridge(): boolean {
   const p = me();
-  return T.CROSSINGS.some((c) => p.z < c.zHi - 1 && (c.x - p.x) ** 2 + (c.y - p.y) ** 2 < 4.2 * 4.2);
+  for (const c of T.CROSSINGS) if (p.z < c.zHi - 1 && (c.x - p.x) ** 2 + (c.y - p.y) ** 2 < 4.2 * 4.2) return true;
+  return false;
 }
 
 // ------------------------------------------------------------ HUD / overlays
@@ -500,21 +505,20 @@ function zoomBy(f: number): void {
 }
 /** `look`: follow `p` (a car moving at `v`) or show the whole track. Spectating (#135) passes the watched car and its view. */
 function updateCamera(dt: number, p: Pose, look: 'follow' | 'full' = camMode, v = me().v): void {
-  const desired = { x: 0, z: 0 };
-  let span: number;
+  let dx: number, dz: number, span: number;
   if (look === 'follow') {
     const lead = Math.min(followSpan * 0.28, v * 0.3);
     const lx = Math.cos(p.h) * lead, ly = Math.sin(p.h) * lead;
     const kl = 1 - Math.exp(-2.2 * dt);
     camLead.x += (lx - camLead.x) * kl; camLead.y += (ly - camLead.y) * kl;
-    desired.x = p.x + camLead.x; desired.z = -(p.y + camLead.y);
+    dx = p.x + camLead.x; dz = -(p.y + camLead.y);
     span = followSpan / portraitFit();
   } else {
-    desired.x = T.BOUNDS.cx; desired.z = -T.BOUNDS.cy - 2;
+    dx = T.BOUNDS.cx; dz = -T.BOUNDS.cy - 2;
     span = fullSpan();
   }
   const k = 1 - Math.exp(-(look === 'follow' ? 7 : 3) * dt);
-  camTarget.x += (desired.x - camTarget.x) * k; camTarget.z += (desired.z - camTarget.z) * k;
+  camTarget.x += (dx - camTarget.x) * k; camTarget.z += (dz - camTarget.z) * k;
   curSpan += (span - curSpan) * (1 - Math.exp(-4 * dt));
   // the camera itself, and the shadows that follow the view, are the 3D view's
   view?.placeCamera(camTarget, curSpan, vp.w / vp.h);
@@ -603,20 +607,28 @@ function syncCars(dt: number, time: number, poses: Pose[]): void {
   const p = me();
   const inSession = screen === 'race' || screen === 'pause' || screen === 'results' || screen === 'netwait';
   const markerWanted = inSession && ((spec.active ? !spec.focus(race) : camMode === 'full') || curSpan * portraitFit() > 34 || (under && p.mode !== 'off'));
-  view.syncCars({ race, poses, dt, time, meIdx: Math.max(0, race.cars.indexOf(p)), under, markerWanted, span: curSpan, vpH: vp.h });
+  const f = carsFrame;
+  f.race = race; f.poses = poses; f.dt = dt; f.time = time; f.meIdx = Math.max(0, race.cars.indexOf(p)); f.under = under; f.markerWanted = markerWanted; f.span = curSpan; f.vpH = vp.h;
+  view.syncCars(f);
 }
+/** #187: one CarsFrame, refilled every frame */
+const carsFrame: CarsFrame = { race, poses: [], dt: 0, time: 0, meIdx: 0, under: false, markerWanted: false, span: 0, vpH: 0 };
 
 /** motor volume per car from the last audio sync: the local driver's car at full volume, the rest by distance */
-let motorMix: number[] = [];
+const motorMix: number[] = [];
 function syncAudio(): void {
   const playing = screen === 'race' || screen === 'results' || screen === 'netwait';
   // spectating (#135): the watched car is heard at full volume too; a finished or retired car falls silent (#173)
-  motorMix = race.cars.map((c) => (!playing || c.mode === 'off' || c.mode === 'tow' || c.status !== 'running' ? 0 : isMe(c) || (spec.active && c.id === spec.target) ? 1 : Math.max(0, 1 - Math.sqrt(dist2(c)) / 28) * 0.55));
+  // #187: filled in place, no array or closure per frame
+  const cars = race.cars;
+  motorMix.length = cars.length;
+  for (let i = 0; i < cars.length; i++) {
+    const c = cars[i];
+    motorMix[i] = !playing || c.mode === 'off' || c.mode === 'tow' || c.status !== 'running' ? 0 : isMe(c) || (spec.active && c.id === spec.target) ? 1 : Math.max(0, 1 - Math.sqrt(dist2(c)) / 28) * 0.55;
+  }
   if (!sfx.ctx) return;
-  race.cars.forEach((c, i) => {
-    // backing up runs the motor too: pitch follows speed by magnitude
-    sfx.motor(i, Math.abs(c.v), c.v < 0 ? Math.max(c.throttle, 0.3) : c.throttle, motorMix[i]);
-  });
+  // backing up runs the motor too: pitch follows speed by magnitude
+  for (let i = 0; i < cars.length; i++) { const c = cars[i]; sfx.motor(i, Math.abs(c.v), c.v < 0 ? Math.max(c.throttle, 0.3) : c.throttle, motorMix[i]); }
   const p = me();
   let sq = playing && p.mode === 'race' ? Math.max(0, (p.latRatio - 0.75) / 0.25) : 0;
   if (p.mode === 'off' && p.off && p.off.t < 0.6) sq = 0.8;
@@ -1106,7 +1118,9 @@ function specView(): SpecView {
 // ------------------------------------------------------------ loop
 /** one simulation step: physics, events, timing-line bookkeeping and ghost recording */
 function tick(dt: number): void {
-  prevPoses = race.cars.map(poseOf);
+  // #187: the snapshot reuses each car's Pose (the race's car list never changes length within a race)
+  if (prevPoses.length === race.cars.length) for (let i = 0; i < prevPoses.length; i++) copyPose(race.cars[i], prevPoses[i]);
+  else prevPoses = race.cars.map(poseOf);
   // single-player adapter: this browser's held keys and touch pedals drive the local driver only
   // a spectating driver (#135) drives nothing: their own finished car gets neutral pedals, as the run-on would give it
   const drive = driving();
@@ -1180,6 +1194,9 @@ const { centreTrack, showTitle, showPause } = createTitle({
 
 let last = performance.now();
 let time = 0;
+/** #187: reused every frame (the viewport size and the HUD's extras) */
+const frameSize = { w: 0, h: 0 };
+const hudExtra: HudExtra = { mode: 'race', me: localId, pbMs: 0, doneT: null, spec: null, round: '' };
 showTitle();
 // the local standings card (#135) keeps the race running behind it, as the race view does
 const simulating = (): boolean => !net && (screen === 'race' || screen === 'results' || screen === 'netwait');
@@ -1188,7 +1205,7 @@ function frame(now: number): void {
   if (viewState === 'nogl') return;
   requestAnimationFrame(frame);
   // checked here, not on resize: browser bars and moving to another display do not always send that event, and the canvas is redrawn in this same frame
-  const size = viewSize();
+  const size = viewSize(frameSize);
   // Every frame, so the anchor follows the viewport while nothing is in use and each hold is measured from where it began.
   // Fingers are let go if the controls moved from under them, and keep needing a fresh press; held keys are not affected.
   if (anchor.update(size, pad.holding || hud.moreOpen)) { pad.reset(); hud.setMore(false); }
@@ -1202,7 +1219,10 @@ function frame(now: number): void {
     setPreset('low');
     hud.toast(t('gfx.autoLow'), 'info');
   }
-  let poses: Pose[];
+  // #187: one array of drawn poses, refilled; a car's own state stands in for its pose (read only from here on)
+  const poses = framePoses;
+  const cars = race.cars;
+  poses.length = cars.length;
   let alpha = 1;
   // #177: a race whose link is down or whose snapshots have stalled falls silent until they flow again (true offline)
   sfx.setNet(!(net && netRaceId) || (net.conn === 'connected' && netBuf.age(performance.now()) < NET_STALL_MS));
@@ -1210,11 +1230,12 @@ function frame(now: number): void {
     // online: never simulated here. This browser's pedals go to the server (sendHeld); cars are drawn from buffered snapshots
     sendHeld();
     const at = netBuf.sample(performance.now());
-    poses = race.cars.map((c) => at?.get(c.id) ?? poseOf(c));
+    for (let i = 0; i < cars.length; i++) poses[i] = at?.get(cars[i].id) ?? cars[i];
   } else {
     stepper.frame(now, simulating, tick);
     alpha = stepper.alpha;
-    poses = race.cars.map((c, i) => blendPose(prevPoses[i], c, alpha));
+    if (blendInto.length !== cars.length) blendInto = cars.map(poseOf);
+    for (let i = 0; i < cars.length; i++) poses[i] = blendPose(prevPoses[i], cars[i], alpha, blendInto[i]);
   }
   syncSpectate();
   // spectating (#135): the camera follows the watched car, or shows the whole track; the local driver's own car otherwise
@@ -1229,7 +1250,10 @@ function frame(now: number): void {
   const hudShown = screen === 'race' || screen === 'pause' || screen === 'results' || screen === 'netwait';
   syncBanner();
   if (screen === 'netwait' && !net) renderNetWait();
-  hud.frame(hudShown, race, dt, time, { mode: mode === 'online' ? 'race' : mode, me: localId, pbMs, doneT: myDoneT, spec: spec.active ? specView() : null, round: mode === 'champ' && champ ? `${champ.rounds.length + (champRoundSaved ? 0 : 1)}/${R.CHAMP_TRACKS.length}` : '' });
+  const hx = hudExtra;
+  hx.mode = mode === 'online' ? 'race' : mode; hx.me = localId; hx.pbMs = pbMs; hx.doneT = myDoneT; hx.spec = spec.active ? specView() : null;
+  hx.round = mode === 'champ' && champ ? `${champ.rounds.length + (champRoundSaved ? 0 : 1)}/${R.CHAMP_TRACKS.length}` : '';
+  hud.frame(hudShown, race, dt, time, hx);
   view?.render();
 }
 requestAnimationFrame(frame);
@@ -1262,6 +1286,13 @@ function loadView(): Promise<void> {
     syncViewNote();
   });
   return viewLoading;
+}
+/** Diagnostics (#187, __game.disposeView): tear the 3D view down and free its GPU resources; loadView() builds a fresh one. */
+function disposeView(): { geometries: number; textures: number } | null {
+  if (!view) return null;
+  const left = view.dispose();
+  view = null; viewLoading = null; viewState = 'loading';
+  return left;
 }
 /** The 3D view is built: it draws the current circuit, race, ghost and camera from now on, and a waiting start goes ahead. */
 function attachView(v: View3D): void {
@@ -1353,6 +1384,6 @@ function qaNetResult(r: ResultView, meId: string, pbBests?: CareerStats['bests']
 }
 
 // the full hook only in a dev server, a VITE_QA build or with ?qa=1; a default (production) build gets a minimal read-only one (#146)
-installGameHook(window, hookLevel(import.meta.env, location.search), () => ({ get online() { return online; }, get auth() { return { state: accounts.auth.state, busy: accounts.busy, displayName: accounts.account?.displayName ?? null }; }, get net() { return net && { conn: net.conn, me: net.me, room: net.room, result: net.result, reconnects: net.reconnects, tick: netTick, lagMs: netLag, buf: netBuf.stats, raceId: netRaceId, held: net.client.held, ctlSeq: net.client.ctlSeq, actSeq: net.client.actSeq }; }, netDrop: () => net?.client.ws?.close(4000, 'qa drop'), qaNetLobby, qaNetResult, qaOnline, get race() { return race; }, T, R, applyTrack, startSession, showTitle, get mode() { return mode; }, get preset() { return preset; }, get touchMode() { return touchMode; }, setTouchMode, input, get audio() { return sfx.ctx?.state ?? null; }, get muted() { return sfx.muted; }, get sound() { return sfx.levels(); }, suspendAudio: () => sfx.ctx?.suspend(), get champ() { return champ; }, get raceLen() { return raceLen; }, get carSetup() { return carSetupId; }, get bays() { return bayPaint; }, get ghost() { return ghost; }, get pbMs() { return pbMs; }, get screen() { return screen; }, get view() { return camMode; }, get aspect() { return view ? view.camera.aspect : vp.w / vp.h; }, get mini() { return { w: hud.mW, h: hud.mH }; }, stepper, advance: (sec: number) => { for (let t = 0; t < sec && simulating(); t += STEP) tick(STEP); }, setView: (m: 'follow' | 'full') => { camMode = m; }, zoom: (span: number) => { camMode = 'follow'; followSpan = span; curSpan = span; }, snapCam: () => { const p = me(); camLead.set(0, 0); camTarget.set(p.x, 0, -p.y); }, get marker() { return view?.marker ?? null; }, get localId() { return localId; }, get spec() { return { active: spec.active, target: spec.target, whole: spec.whole, doneT: myDoneT }; }, setLocalSlot: (n: number) => { localSlot = Math.max(0, Math.min(DRIVERS.length - 1, Math.floor(n))); }, get camTarget() { return { x: camTarget.x, z: camTarget.z }; }, get motorMix() { return motorMix; }, get arrows() { return view && { lane: view.laneArrow, pit: view.pitArrow }; }, info: () => view?.info() ?? null, get view3d() { return viewState; }, loadView }), { screen: () => screen, online: () => online, preset: () => preset, mode: () => mode });
+installGameHook(window, hookLevel(import.meta.env, location.search), () => ({ get online() { return online; }, get auth() { return { state: accounts.auth.state, busy: accounts.busy, displayName: accounts.account?.displayName ?? null }; }, get net() { return net && { conn: net.conn, me: net.me, room: net.room, result: net.result, reconnects: net.reconnects, tick: netTick, lagMs: netLag, buf: netBuf.stats, raceId: netRaceId, held: net.client.held, ctlSeq: net.client.ctlSeq, actSeq: net.client.actSeq }; }, netDrop: () => net?.client.ws?.close(4000, 'qa drop'), qaNetLobby, qaNetResult, qaOnline, get race() { return race; }, T, R, applyTrack, startSession, showTitle, get mode() { return mode; }, get preset() { return preset; }, get touchMode() { return touchMode; }, setTouchMode, input, get audio() { return sfx.ctx?.state ?? null; }, get muted() { return sfx.muted; }, get sound() { return sfx.levels(); }, suspendAudio: () => sfx.ctx?.suspend(), get champ() { return champ; }, get raceLen() { return raceLen; }, get carSetup() { return carSetupId; }, get bays() { return bayPaint; }, get ghost() { return ghost; }, get pbMs() { return pbMs; }, get screen() { return screen; }, get view() { return camMode; }, get aspect() { return view ? view.camera.aspect : vp.w / vp.h; }, get mini() { return { w: hud.mW, h: hud.mH }; }, stepper, advance: (sec: number) => { for (let t = 0; t < sec && simulating(); t += STEP) tick(STEP); }, setView: (m: 'follow' | 'full') => { camMode = m; }, zoom: (span: number) => { camMode = 'follow'; followSpan = span; curSpan = span; }, snapCam: () => { const p = me(); camLead.set(0, 0); camTarget.set(p.x, 0, -p.y); }, get marker() { return view?.marker ?? null; }, get localId() { return localId; }, get spec() { return { active: spec.active, target: spec.target, whole: spec.whole, doneT: myDoneT }; }, setLocalSlot: (n: number) => { localSlot = Math.max(0, Math.min(DRIVERS.length - 1, Math.floor(n))); }, get camTarget() { return { x: camTarget.x, z: camTarget.z }; }, get motorMix() { return motorMix; }, get arrows() { return view && { lane: view.laneArrow, pit: view.pitArrow }; }, info: () => view?.info() ?? null, get view3d() { return viewState; }, loadView, disposeView }), { screen: () => screen, online: () => online, preset: () => preset, mode: () => mode });
 // the playtest Feedback button and report form (src/feedback/, docs/feedback.md)
 installFeedback({ screen: () => screen, mode: () => mode, track: () => T.DEF.id, preset: () => preset, touch: () => touchMode, online: () => online.state, overlay });

@@ -6,7 +6,7 @@ import { describe, it, expect, beforeEach, afterEach, vi } from 'vitest';
 import { readFileSync } from 'node:fs';
 import * as T from '../src/track';
 import type { Race, DriverId } from '../src/race';
-import { Hud } from '../src/hud';
+import { Hud, MINI_DT } from '../src/hud';
 import { fresh, seedRandom, place, DT, memStorage } from './helpers';
 
 type Mat = [number, number, number, number, number, number];
@@ -290,7 +290,7 @@ describe('minimap static layers (#102)', () => {
     expect(bgRec(h).ops.length).toBe(staticOps);
     // each frame: one clear, one copy, and the cars (a ring, a fill and a stroke for the local car, a fill and a stroke for the rest)
     mainRec(h).ops = [];
-    h.frame(true, r, DT, 1, x);
+    h.frame(true, r, MINI_DT, 1, x); // a minimap redraw is due (#187)
     expect(mainRec(h).ops.map((o) => o.op)).toEqual(['clearRect', 'drawImage', ...r.cars.slice(1).flatMap(() => ['fill', 'stroke']), 'stroke', 'fill', 'stroke']);
     h.rebuildMini();
     expect(paint).toHaveBeenCalledTimes(1);
@@ -306,7 +306,7 @@ describe('minimap static layers (#102)', () => {
       for (let i = 0; i < 3; i++) {
         r.update(DT, {});
         mainRec(h).ops = [];
-        h.frame(true, r, DT, 0.4 + i * 0.37, x);
+        h.frame(true, r, MINI_DT, 0.4 + i * 0.37, x);
         expect(compositeFrame(h, mainRec(h).ops), id).toEqual(legacyFrame(h, r, 0.4 + i * 0.37));
       }
     }
@@ -336,5 +336,55 @@ describe('minimap static layers (#102)', () => {
     mainRec(h).ops = [];
     h.frame(true, r2, DT, 3, { ...x, me: ME(r2) });
     expect(compositeFrame(h, mainRec(h).ops)).toEqual(legacyFrame(h, r2, 3));
+  });
+});
+
+describe('minimap redraw rate (#187)', () => {
+  const draws = (h: Hud): number => mainRec(h).ops.filter((o) => o.op === 'drawImage').length;
+  it.each([[60, 20], [120, 20], [144, 144 / 7], [30, 15]])('at %i Hz the cars are redrawn about %f times a second, not every frame', (hz, want) => {
+    const h = make(), r = racing();
+    const x = { mode: 'race' as const, pbMs: 0, round: '', me: ME(r) };
+    h.frame(true, r, 1 / hz, 0, x); // the first visible frame draws
+    mainRec(h).ops = [];
+    for (let i = 1; i <= hz * 3; i++) h.frame(true, r, 1 / hz, i / hz, x);
+    expect(draws(h) / 3).toBeCloseTo(want, 0);
+    expect(h.miniDraws).toBe(draws(h) + 1);
+  });
+
+  it('redraws at once for a resize or layout change, a new race, the start, another local or watched car and on showing again', () => {
+    const h = make(), r = racing();
+    const x = { mode: 'race' as const, pbMs: 0, round: '', me: ME(r) };
+    h.frame(true, r, DT, 0, x);
+    h.frame(true, r, DT, DT, x);
+    const n = (): number => h.miniDraws;
+    let was = n();
+    h.frame(true, r, DT, 2 * DT, x);
+    expect(n()).toBe(was); // not yet due
+    // a CSS size change (layout, rotation, touch layout): fitMini rebuilds, and the next frame draws
+    vi.stubGlobal('getComputedStyle', () => ({ width: '180px', height: '150px', getPropertyValue: () => '' }));
+    h.fitMini();
+    h.frame(true, r, DT, 3 * DT, x);
+    expect(n()).toBe(++was);
+    h.frame(true, r, DT, 4 * DT, x);
+    expect(n()).toBe(was);
+    // a new race, and its start (countdown to racing)
+    const r2 = fresh();
+    r2.phase = 'countdown';
+    h.frame(true, r2, DT, 5 * DT, { ...x, me: ME(r2) });
+    expect(n()).toBe(++was);
+    h.frame(true, r2, 0.001, 6 * DT, { ...x, me: ME(r2) });
+    expect(n()).toBe(was);
+    r2.phase = 'racing';
+    h.frame(true, r2, 0.001, 7 * DT, { ...x, me: ME(r2) });
+    expect(n()).toBe(++was);
+    // another local driver, then a watched car
+    h.frame(true, r2, 0.001, 8 * DT, { ...x, me: r2.cars[1].id });
+    expect(n()).toBe(++was);
+    h.frame(true, r2, 0.001, 9 * DT, { ...x, me: r2.cars[1].id, spec: { target: { id: r2.cars[2].id, name: 'x', num: 3, lap: 1, laps: 5 }, whole: false, me: '', lost: false, skip: true, leave: false } });
+    expect(n()).toBe(++was);
+    // hidden, then shown again
+    h.frame(false, r2, 0.001, 10 * DT, x);
+    h.frame(true, r2, 0.001, 11 * DT, { ...x, me: r2.cars[1].id, spec: { target: { id: r2.cars[2].id, name: 'x', num: 3, lap: 1, laps: 5 }, whole: false, me: '', lost: false, skip: true, leave: false } });
+    expect(n()).toBe(was + 1);
   });
 });

@@ -46,10 +46,21 @@ export interface Pose { x: number; y: number; z: number; h: number; roll: number
 /** further than any car travels in one step (about 0.5): a marshal respawn or tow, which must not be drawn as a slide */
 const SNAP_DIST = 2;
 
-/** Placement `alpha` of the way from one simulation state to the next. */
-export function blendPose(a: Pose, b: Pose, alpha: number): Pose {
+/**
+ * Placement `alpha` of the way from one simulation state to the next. With `out` (#187) the blend is written into it and `out`
+ * is returned, so the per-frame path reuses one Pose per car instead of allocating; a snap still returns `b` itself.
+ */
+export function blendPose(a: Pose, b: Pose, alpha: number, out?: Pose): Pose {
   if ((b.x - a.x) ** 2 + (b.y - a.y) ** 2 > SNAP_DIST ** 2) return b;
-  const mix = (p: number, q: number): number => p + (q - p) * alpha;
   const turn = Math.atan2(Math.sin(b.h - a.h), Math.cos(b.h - a.h)); // shortest way round
-  return { x: mix(a.x, b.x), y: mix(a.y, b.y), z: mix(a.z, b.z), h: a.h + turn * alpha, roll: mix(a.roll, b.roll), pitch: mix(a.pitch, b.pitch) };
+  const o = out ?? { x: 0, y: 0, z: 0, h: 0, roll: 0, pitch: 0 };
+  o.x = a.x + (b.x - a.x) * alpha; o.y = a.y + (b.y - a.y) * alpha; o.z = a.z + (b.z - a.z) * alpha;
+  o.h = a.h + turn * alpha; o.roll = a.roll + (b.roll - a.roll) * alpha; o.pitch = a.pitch + (b.pitch - a.pitch) * alpha;
+  return o;
+}
+
+/** Copy a pose's fields into `out` (#187: the per-step snapshot of every car reuses its Pose objects). */
+export function copyPose(p: Pose, out: Pose): Pose {
+  out.x = p.x; out.y = p.y; out.z = p.z; out.h = p.h; out.roll = p.roll; out.pitch = p.pitch;
+  return out;
 }

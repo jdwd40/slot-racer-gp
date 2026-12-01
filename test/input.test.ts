@@ -400,6 +400,16 @@ describe('viewport changes and held controls', () => {
     expect(anchor.update({ w: 390, h: 544 }, true)).toBe(false);
     expect(anchor.update({ w: 390, h: 504 }, true)).toBe(true);
   });
+  it('keeps its own copy, so one size object reused every frame (#187) still adds up a stepped resize', () => {
+    const size = { ...phone };
+    const anchor = new ControlsAnchor(size);
+    const moved = [784, 724, 664, 604].map((h) => { size.h = h; return anchor.update(size, true); });
+    expect(moved).toEqual([false, false, true, false]);
+    size.h = 844;
+    expect(anchor.update(size, false)).toBe(false);
+    size.h = 600;
+    expect(anchor.update(size, true)).toBe(true);
+  });
   it('lets bars slide back and forth under a held control', () => {
     const anchor = new ControlsAnchor(phone);
     for (const h of [788, 760, 844, 720, 800, 844]) expect(anchor.update({ w: 390, h }, true)).toBe(false);

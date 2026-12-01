@@ -197,11 +197,15 @@ export function mergeStatic(root: THREE.Group): void {
  */
 export function disposeObject(root: THREE.Object3D, keep: ReadonlySet<object> = new Set()): void {
   const geos = new Set<THREE.BufferGeometry>(), mats = new Set<THREE.Material>(), texs = new Set<THREE.Texture>();
+  const inst: THREE.InstancedMesh[] = [];
   root.traverse((o) => {
     const m = o as THREE.Mesh;
+    // an instanced mesh's per-instance buffers (matrices, colours) are its own, freed only by its dispose() (#187)
+    if ((o as THREE.InstancedMesh).isInstancedMesh) inst.push(o as THREE.InstancedMesh);
     if (m.geometry) geos.add(m.geometry);
     if (m.material) for (const x of Array.isArray(m.material) ? m.material : [m.material]) mats.add(x);
   });
   for (const mat of mats) for (const v of Object.values(mat)) if ((v as THREE.Texture | null)?.isTexture) texs.add(v as THREE.Texture);
   for (const r of [...geos, ...mats, ...texs]) if (!keep.has(r)) r.dispose();
+  for (const m of inst) m.dispose();
 }

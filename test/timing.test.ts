@@ -6,7 +6,7 @@ import { Race, RaceEvent, PEN } from '../src/race';
 import { fmt } from '../src/hud';
 import { GhostRecorder, GhostPlayer } from '../src/ghost';
 import { makeGhostCar } from '../src/carModel';
-import { FixedStepper, STEP, MAX_GAP, MAX_STEPS, blendPose, Pose } from '../src/timing';
+import { FixedStepper, STEP, MAX_GAP, MAX_STEPS, blendPose, copyPose, Pose } from '../src/timing';
 import { seedRandom, memStorage, fresh, park, place, msgs, all, me } from './helpers';
 
 const RATES = [60, 30, 20, 15, 10];
@@ -206,6 +206,15 @@ describe('blendPose', () => {
   it('turns the short way across the heading wrap', () => {
     const h = blendPose({ ...a, h: Math.PI - 0.1 }, { ...a, h: -Math.PI + 0.1 }, 0.5).h;
     expect(Math.abs(Math.cos(h) + 1)).toBeLessThan(1e-9);
+  });
+  it('writes into `out` when given and returns it (#187), with the same result as a fresh blend', () => {
+    const b: Pose = { x: 0.4, y: 0.2, z: 0.1, h: 3.1, roll: 0.1, pitch: 0.3 };
+    const out: Pose = { x: 9, y: 9, z: 9, h: 9, roll: 9, pitch: 9 };
+    expect(blendPose(a, b, 0.3, out)).toBe(out);
+    expect(out).toEqual(blendPose(a, b, 0.3));
+    expect(blendPose(a, { ...a, x: 9 }, 0.5, out)).not.toBe(out); // a snap still returns the live pose itself
+    expect(copyPose(b, out)).toBe(out);
+    expect(out).toEqual(b);
   });
   it('snaps across a respawn or tow instead of sliding', () => {
     const b = { ...a, x: 9 };

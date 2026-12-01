@@ -1,7 +1,7 @@
 #!/usr/bin/env node
 // Bounded browser validation of the real game. Procedure and results: docs/validation.md.
 //
-//   node scripts/browser-check.mjs [tracks race controlled routing practice championship touch responsive touchrace reverse service lastchance stall queue autosg autobay localslot online memory gfxcost netbanner racelength carsetup debrief spectate qahook boot howto titletype titlelayout smoke]   functional checks (default: all)
+//   node scripts/browser-check.mjs [tracks race controlled routing practice championship touch responsive touchrace reverse service lastchance stall queue autosg autobay localslot online memory gfxcost rendercost netbanner racelength carsetup debrief spectate qahook boot howto titletype titlelayout smoke]   functional checks (default: all)
 //   node scripts/browser-check.mjs perf --label updated --machine "<name>"          frame-time capture
 //   node scripts/browser-check.mjs compare <baseline.json> <updated.json>           like-for-like comparison
 //
@@ -3303,6 +3303,162 @@ async function gfxcost(run, c) {
   return last;
 }
 
+/** Runs in the page before the game (#187): live WebGL object counts (created less deleted) and minimap canvas redraws. */
+function glCounter() {
+  const kinds = ['Texture', 'Framebuffer', 'Renderbuffer', 'Buffer'];
+  const n = (window.__gl = { minimap: 0 });
+  for (const k of kinds) n[k] = 0;
+  for (const C of [window.WebGLRenderingContext, window.WebGL2RenderingContext]) {
+    if (!C) continue;
+    for (const k of kinds) {
+      const mk = C.prototype[`create${k}`], rm = C.prototype[`delete${k}`];
+      C.prototype[`create${k}`] = function (...a) { const o = mk.apply(this, a); if (o) n[k]++; return o; };
+      C.prototype[`delete${k}`] = function (o) { if (o) n[k]--; return rm.call(this, o); };
+    }
+  }
+  const draw = CanvasRenderingContext2D.prototype.drawImage;
+  CanvasRenderingContext2D.prototype.drawImage = function (...a) { if (this.canvas.id === 'h-mini') n.minimap++; return draw.apply(this, a); };
+  // a steady display clock: while __gl.vclock is a frame length in ms, every frame callback is handed a timestamp exactly that
+  // much after the last, so a software-rendered page measures as a display of that rate would (the race runs slower in wall time)
+  n.vclock = 0;
+  let vt = 0;
+  const raf = window.requestAnimationFrame.bind(window);
+  window.requestAnimationFrame = (cb) => raf((ts) => { if (n.vclock) { vt = vt ? vt + n.vclock : ts; cb(vt); } else { vt = 0; cb(ts); } });
+}
+
+/**
+ * Render-loop cost (#187), measured the same way on any build (so a baseline build can be run with --dist):
+ * - JS allocated per frame during a race, from Chromium's sampling heap profiler (objects later collected by minor and major GC
+ *   included), split by the script that allocated it: the game's own chunks, or the checks' instrumentation;
+ * - how often the minimap's canvas is redrawn (about 20 Hz since #187, every frame before);
+ * - live WebGL textures, framebuffers, renderbuffers and buffers once the view is built (the PMREM generator's ping-pong target
+ *   is freed at load since #187), and, where the build has __game.disposeView, across three teardown and rebuild cycles: the
+ *   renderer counts no geometry or texture once the scene is freed, the lost context is left only three.js's own objects,
+ *   and every rebuild comes back to the same counts.
+ */
+async function rendercost(run, c) {
+  const context = await run.browser.newContext({ viewport: run.viewport, deviceScaleFactor: run.dpr });
+  const page = await context.newPage();
+  page.setDefaultTimeout(30000);
+  const errors = [];
+  page.on('pageerror', (e) => errors.push(`pageerror: ${e.message}`));
+  page.on('console', (m) => { if (m.type() === 'error') errors.push(`console: ${m.text()}`); });
+  await page.addInitScript(glCounter);
+  // the run's preset, stored before the renderer is built (MSAA is fixed at creation, #167)
+  await page.addInitScript((preset) => { try { localStorage.setItem('srgp.graphics', preset); } catch { /* ignore */ } }, run.preset);
+  await page.addInitScript(instrument, { seed: SEED });
+  await page.goto(withQa(run.url));
+  await page.waitForFunction(booted);
+  await page.evaluate(scriptedTime);
+  const ready = () => waitFor(page, () => window.__game.view3d === 'ready', undefined, 60000);
+  const gl = () => read(page, () => ({ ...window.__gl, info: window.__game.info() }));
+  await ready();
+  await frames(page, 5);
+  const atLoad = await gl();
+  c.evidence.glAtLoad = atLoad;
+  console.log(`    info  live GL objects on the title: ${JSON.stringify(atLoad)}`);
+  const race = async () => {
+    await read(page, () => { window.__game.startSession('race'); window.__game.advance(3); window.__qa.noStall(); });
+    await waitFor(page, () => window.__game.screen === 'race');
+    await frames(page, 30);
+  };
+  await race();
+
+  // allocation and minimap rate over the same stretch of real frames, on a steady 60 Hz clock (the page draws more slowly
+  // with software WebGL; each frame is handed a timestamp 1/60 s after the last, as on a 60 Hz display)
+  await read(page, () => { window.__gl.vclock = 1000 / 60; });
+  await frames(page, 10);
+  const N = 240;
+  const cdp = await context.newCDPSession(page);
+  await cdp.send('HeapProfiler.enable');
+  await cdp.send('HeapProfiler.collectGarbage');
+  const before = await read(page, () => ({ rows: window.__qa.rows.length, mini: window.__gl.minimap, t: performance.now(), raceTime: window.__game.race.raceTime }));
+  await cdp.send('HeapProfiler.startSampling', { samplingInterval: 256, includeObjectsCollectedByMajorGC: true, includeObjectsCollectedByMinorGC: true });
+  await waitFor(page, (m) => window.__qa.rows.length >= m, before.rows + N, 120000);
+  const { profile } = await cdp.send('HeapProfiler.stopSampling');
+  const after = await read(page, () => ({ rows: window.__qa.rows.length, mini: window.__gl.minimap, t: performance.now(), raceTime: window.__game.race.raceTime, screen: window.__game.screen }));
+  await read(page, () => { window.__gl.vclock = 0; });
+  await cdp.detach();
+  // each sample's stack, root first; on an unminified build (vite build --minify false) the stacks name the game's functions,
+  // and the bytes are split by what frame() called: the simulation steps (tick) apart from the drawing path
+  const nodes = new Map(), stacks = new Map();
+  const walk = (n, up) => { const st = [...up, n.callFrame]; nodes.set(n.id, n); stacks.set(n.id, st); for (const k of n.children) walk(k, st); };
+  walk(profile.head, []);
+  const byPart = {}, byLeaf = {};
+  for (const smp of profile.samples) {
+    const st = stacks.get(smp.nodeId) ?? [];
+    const at = st.findIndex((f) => f.functionName === 'frame' && /\/assets\//.test(f.url));
+    const part = at < 0 ? '(outside frame)' : st.slice(at + 1).some((f) => f.functionName === 'tick') ? 'simulation (tick)' : st[at + 1]?.functionName || 'frame (self)';
+    byPart[part] = (byPart[part] ?? 0) + smp.size;
+    // the drawing path's allocating functions (stack below frame(), simulation excluded), for the top-ten list
+    if (at >= 0 && part !== 'simulation (tick)') {
+      const leaf = st.at(-1), via = st.slice(at + 1, -1).map((f) => f.functionName || '?').slice(-3).join('>');
+      const k = `${via} > ${leaf.functionName || '(anon)'}:${leaf.lineNumber + 1}`;
+      byLeaf[k] = (byLeaf[k] ?? 0) + smp.size;
+    }
+  }
+  const byUrl = {};
+  let game = 0;
+  for (const smp of profile.samples) {
+    const u = nodes.get(smp.nodeId)?.callFrame.url ?? '';
+    // the game's own chunks (dist/assets/<name>-<hash>.js); anything else is the checks' instrumentation, an extension or native
+    const chunk = /\/assets\/([^/?]+?)-[\w-]{6,}\.js/.exec(u)?.[1];
+    if (chunk) game += smp.size;
+    const key = chunk ?? `(other${u ? `: ${u.slice(0, 60)}` : ''})`;
+    byUrl[key] = (byUrl[key] ?? 0) + smp.size;
+  }
+  const nFrames = after.rows - before.rows, sec = (after.t - before.t) / 1000, displaySec = nFrames / 60;
+  const perFrame = Object.fromEntries(Object.entries(byUrl).sort((a, b) => b[1] - a[1]).map(([k, v]) => [k, Math.round(v / nFrames)]));
+  // a minified build renames the game's functions: the split by callee is only given when the stacks name them
+  const named = 'syncCars' in byPart && 'simulation (tick)' in byPart;
+  const drawing = Object.entries(byPart).filter(([k]) => !k.startsWith('(') && k !== 'simulation (tick)').reduce((t, [, v]) => t + v, 0);
+  const alloc = {
+    frames: nFrames, wallSeconds: +sec.toFixed(2), realFps: +(nFrames / sec).toFixed(1), gameBytesPerFrame: Math.round(game / nFrames), totalBytesPerFrame: Math.round(Object.values(byUrl).reduce((a, b) => a + b, 0) / nFrames), byScript: perFrame,
+    ...(named ? { drawingBytesPerFrame: Math.round(drawing / nFrames), byCallee: Object.fromEntries(Object.entries(byPart).sort((a, b) => b[1] - a[1]).map(([k, v]) => [k, Math.round(v / nFrames)])),
+      topDrawing: Object.fromEntries(Object.entries(byLeaf).sort((a, b) => b[1] - a[1]).slice(0, 10).map(([k, v]) => [k, Math.round(v / nFrames)])) } : {}),
+  };
+  const mini = { redraws: after.mini - before.mini, hzAt60: +((after.mini - before.mini) / displaySec).toFixed(1), perFrame: +((after.mini - before.mini) / nFrames).toFixed(2) };
+  c.evidence.alloc = alloc; c.evidence.minimap = mini;
+  console.log(`    info  JS allocated per frame (sampled): ${JSON.stringify(alloc)}`);
+  console.log(`    info  minimap redraws: ${JSON.stringify(mini)}`);
+  c.ok('The race ran on real frames while measuring', after.screen === 'race' && after.raceTime > before.raceTime && nFrames >= N, { frames: nFrames, raceTime: [before.raceTime, after.raceTime] });
+  // about 20 Hz: every third frame of a 60 Hz display, plus the odd immediate redraw (a phase change)
+  c.ok('The minimap is redrawn at about 15-20 Hz on a 60 Hz display, not every frame', mini.hzAt60 >= 15 && mini.hzAt60 <= 22, mini);
+  c.ok('The race ran on the steady clock: about 1/60 s of race time per frame', Math.abs((after.raceTime - before.raceTime) - displaySec) < 0.5, { raceSec: +(after.raceTime - before.raceTime).toFixed(2), displaySec: +displaySec.toFixed(2) });
+
+  if (!(await read(page, () => typeof window.__game.disposeView === 'function'))) {
+    c.unavailable('3D view teardown frees its GPU objects', 'this build has no __game.disposeView (older than #187)');
+    return { context, page, errors };
+  }
+  // Live counts are created less deleted. A lost context frees everything it held without delete calls, so three.js's own
+  // per-renderer objects (WebGLState's four empty textures, the PBR lookup texture and its three blit framebuffers) stay in
+  // the counts after each teardown: the residue of a teardown is measured, and must be only those, the same every time.
+  const cycles = [];
+  const live = (x) => ({ Texture: x.Texture, Framebuffer: x.Framebuffer, Renderbuffer: x.Renderbuffer, Buffer: x.Buffer });
+  const minus = (a, b) => Object.fromEntries(Object.keys(a).map((k) => [k, a[k] - b[k]]));
+  let prev = { Texture: 0, Framebuffer: 0, Renderbuffer: 0, Buffer: 0 };
+  for (let i = 0; i < 3; i++) {
+    const built = live(await gl());
+    const left = await read(page, () => window.__game.disposeView());
+    await frames(page, 3);
+    const torn = await gl();
+    cycles.push({ view: minus(built, prev), left, residue: minus(live(torn), prev), gone: torn.info === null });
+    prev = live(torn);
+    await read(page, () => { window.__game.showTitle(); return window.__game.loadView(); });
+    await ready();
+    await race();
+  }
+  const again = minus(live(await gl()), prev);
+  c.evidence.teardown = { cycles, again };
+  console.log(`    info  teardown cycles (view = its live objects, left = renderer.info.memory after freeing, residue = what the lost context took): ${JSON.stringify(cycles)}`);
+  // the one texture three.js may still count is its own PBR lookup texture (a module-level DataTexture every renderer uploads
+  // for itself and none frees): it goes with the lost context, and a leaked render target would also show as a framebuffer below
+  c.ok('Tearing the view down frees every geometry and texture of the view three.js counted: environment map, shadow map, circuit, cars, ghost, marker, arrows', cycles.every((x) => x.gone && x.left?.geometries === 0 && x.left?.textures <= 1), cycles.map((x) => x.left));
+  c.ok('What a teardown leaves to the lost context is only three.js\'s own per-renderer objects (no buffer, renderbuffer or render target of the scene), the same each time', cycles.every((x) => x.residue.Buffer === 0 && x.residue.Renderbuffer === 0 && x.residue.Texture <= 5 && x.residue.Framebuffer <= 3 && JSON.stringify(x.residue) === JSON.stringify(cycles[0].residue)), cycles.map((x) => x.residue));
+  c.ok('Every rebuilt view holds the same textures, framebuffers and renderbuffers as the first: nothing accumulates across teardowns', [...cycles.map((x) => x.view), again].every((v) => v.Texture === cycles[0].view.Texture && v.Framebuffer === cycles[0].view.Framebuffer && v.Renderbuffer === cycles[0].view.Renderbuffer && Math.abs(v.Buffer - cycles[0].view.Buffer) <= 40), { views: cycles.map((x) => x.view), again });
+  return { context, page, errors };
+}
+
 /**
  * The reconnect banner on the lobby (#64). A dropped link in the lobby showed the race banner, "your car is held", over the
  * room heading and Copy code at phone sizes. With a socketless lobby from `__game.qaNetLobby` (the default build has online
@@ -4736,8 +4892,8 @@ async function audio(run, c) {
   return m;
 }
 
-const SCENARIOS = { tracks, race, controlled, routing, practice, championship, touch, responsive, touchrace, reverse, service, lastchance, stall, queue, autosg, autobay, localslot, online, memory, gfxcost, netbanner, racelength, carsetup, debrief, spectate, qahook, boot, howto, titletype, titlelayout, smoke, audio };
-const USAGE = 'usage: browser-check.mjs [tracks|race|controlled|routing|practice|championship|touch|responsive|touchrace|reverse|service|lastchance|stall|queue|autosg|autobay|localslot|online|memory|gfxcost|netbanner|racelength|carsetup|debrief|spectate|qahook|boot|howto|titletype|titlelayout|smoke|audio ...] | perf | compare <a.json> <b.json>\n'
+const SCENARIOS = { tracks, race, controlled, routing, practice, championship, touch, responsive, touchrace, reverse, service, lastchance, stall, queue, autosg, autobay, localslot, online, memory, gfxcost, rendercost, netbanner, racelength, carsetup, debrief, spectate, qahook, boot, howto, titletype, titlelayout, smoke, audio };
+const USAGE = 'usage: browser-check.mjs [tracks|race|controlled|routing|practice|championship|touch|responsive|touchrace|reverse|service|lastchance|stall|queue|autosg|autobay|localslot|online|memory|gfxcost|rendercost|netbanner|racelength|carsetup|debrief|spectate|qahook|boot|howto|titletype|titlelayout|smoke|audio ...] | perf | compare <a.json> <b.json>\n'
   + 'options: --dist <dir> --url <url> --commit <sha> --machine <name> --label <name> --viewport WxH --dpr N --preset low|balanced|high\n'
   + '         --seconds N --headed --channel <chrome|msedge> --out <dir> --max-minutes N';
 
