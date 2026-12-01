@@ -3,6 +3,7 @@ import * as T from './track';
 import { Y0, std, mesh, canvasTex, noise, ribbon, wall, boxAt, groupAt, figure, textTex, mergeStatic, disposeObject } from './gfx';
 import { buildScenery, matTexture, tableTexture, TEAM_COLS } from './scenery';
 import { stockSign, type BayPaint } from './bays';
+import { SCENERY } from './trackScenery';
 export { arrowGeometry } from './gfx';
 
 export interface World {
@@ -48,7 +49,7 @@ export function buildWorld(): World {
   const B = T.BOUNDS;
   const side = THREE.DoubleSide;
   const L = T.L;
-  const theme = T.DEF.theme;
+  const theme = T.DEF.theme, SC = SCENERY[T.DEF.id];
   const noShadow = { cast: false, receive: false };
   const castRecv = { cast: true, receive: true };
 
@@ -257,7 +258,7 @@ export function buildWorld(): World {
     root.add(mesh(wall(T.SQ_Q0, T.SQ_Q3, (s) => sd * (T.trackHalf(s) + 0.42), Y0, Y0 + 0.22, 0.3, 0.5), blueBarrier, castRecv));
   }
   // straights: low blue barriers
-  for (const [si, sd] of T.DEF.barriers) {
+  for (const [si, sd] of SC.barriers) {
     const g = T.SEGS[si];
     addRun(g.s0 + 1, g.s0 + g.len - 1, (a, b) => wall(a, b, () => sd * (T.LANE_HALF + T.TRACK_EDGE + 1.0), Y0, Y0 + 0.22, 1, 0.5), blueBarrier, castRecv);
   }
@@ -269,7 +270,7 @@ export function buildWorld(): World {
   });
   const fenceMat = new THREE.MeshStandardMaterial({ map: fenceTex, transparent: true, alphaTest: 0.3, side, roughness: 0.6, metalness: 0.4, color: 0xffffff });
   const postMat = std(0x9aa0a8, 0.4, 0.7);
-  for (const [si, sd] of T.DEF.fences ?? []) {
+  for (const [si, sd] of SC.fences ?? []) {
     const g = T.SEGS[si];
     const d = sd * (T.LANE_HALF + T.TRACK_EDGE + 1.5);
     const a = g.s0 + 0.5, b = g.s0 + g.len - 0.5;
@@ -277,7 +278,7 @@ export function buildWorld(): World {
     for (let s = a; s <= b + 0.01; s += 2) root.add(boxAt(s, d, 0.06, 1.05, 0.06, postMat, 0, castRecv));
   }
   // distance boards before the listed corners
-  for (const si of T.DEF.boards ?? []) {
+  for (const si of SC.boards ?? []) {
     const g = T.SEGS[si];
     const out = -g.sign;
     [['100', 9], ['50', 5.5], ['25', 3]].forEach(([txt, dist], k) => {
@@ -537,24 +538,24 @@ export function buildWorld(): World {
     rail.position.set(0, 0.36, away * -0.03); gr.add(rail);
     root.add(gr);
   };
-  for (const st of T.DEF.stands) stand(T.at(st.s0), T.at(st.s1), st.d, st.sd, st.rows, st.roof);
+  for (const st of SC.stands) stand(T.at(st.s0), T.at(st.s1), st.d, st.sd, st.rows, st.roof);
 
   // ---------------- scenery placement helpers
   const nearTrack = (x: number, y: number, r: number): boolean => pts.some((p) => (p.x - x) ** 2 + (p.y - y) ** 2 < r * r);
   const blocked: { x: number; y: number; r: number }[] = [];
   const addBlock = (s: number, d: number, r: number): void => { const p = T.point(s, d); blocked.push({ x: p.x, y: p.y, r }); };
   for (let s = 6; s <= 31; s += 3) addBlock(s, -5.5, 3.4); // garage / pit side of the main straight
-  for (const st of T.DEF.stands) {
+  for (const st of SC.stands) {
     const s0 = T.at(st.s0), s1 = T.at(st.s1);
     for (let s = s0; s <= s1 + 0.01; s += 3) addBlock(s, st.d + st.sd * 2.2, 3.6);
   }
-  for (const si of T.DEF.boards ?? []) { const g = T.SEGS[si]; addBlock(g.s0 - 6, -g.sign * 2.4, 2.2); }
+  for (const si of SC.boards ?? []) { const g = T.SEGS[si]; addBlock(g.s0 - 6, -g.sign * 2.4, 2.2); }
   const isBlocked = (x: number, y: number): boolean => blocked.some((b) => (b.x - x) ** 2 + (b.y - y) ** 2 < b.r * b.r);
 
   // tyre stacks outside tight corners
   const tyreG = new THREE.TorusGeometry(0.17, 0.08, 6, 12); tyreG.rotateX(Math.PI / 2);
   const tyreSpots: { x: number; y: number; z: number }[] = [];
-  for (const si of T.DEF.tyreSegs) {
+  for (const si of SC.tyreSegs) {
     const g = T.SEGS[si];
     for (let s = g.s0 + 0.5; s < g.s0 + g.len; s += 0.75) {
       const out = -g.sign;
@@ -585,13 +586,13 @@ export function buildWorld(): World {
     root.add(b);
   };
   let ai = 0;
-  for (const run of T.DEF.ads) {
+  for (const run of SC.ads) {
     const s0 = T.at(run.s0), s1 = T.at(run.s1);
     for (let s = s0; s < s1; s += 2.6) ad(s, run.d, ai++);
   }
 
   // marshal posts: hut, flag and a marshal in orange
-  for (const m of T.DEF.marshals) {
+  for (const m of SC.marshals) {
     const s = T.at(m.at);
     const gr = groupAt(s, m.d);
     const hut = mesh(new THREE.BoxGeometry(0.6, 0.5, 0.6), std(0xf5f5f5, 0.6), castRecv); hut.position.y = 0.25; gr.add(hut);
