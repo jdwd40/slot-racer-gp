@@ -4,7 +4,7 @@ import * as T from '../src/track';
 import * as R from '../src/records';
 import { Race, RaceEvent, PEN } from '../src/race';
 import { fmt } from '../src/hud';
-import { GhostRecorder, GhostPlayer } from '../src/ghost';
+import { GhostRecorder, GhostPlayer, GHOST_MAX_S } from '../src/ghost';
 import { makeGhostCar } from '../src/carModel';
 import { FixedStepper, STEP, MAX_GAP, MAX_STEPS, blendPose, copyPose, Pose, PoseBuffer } from '../src/timing';
 import { seedRandom, memStorage, fresh, park, place, msgs, all, me } from './helpers';
@@ -45,7 +45,7 @@ class Session {
     if (p.crossed !== this.lastCrossed) {
       this.lastCrossed = p.crossed;
       if (this.ghosting) {
-        if (this.recorder.active && this.pending) this.ghosts.push(this.recorder.finish(p, r.raceTime, T.DEF.id, 'sunburst', 'JD', this.pending.time * 1000));
+        if (this.recorder.active && this.pending) this.ghosts.push(this.recorder.finish(p, r.raceTime, T.DEF.id, 'sunburst', 'JD', this.pending.time * 1000)!);
         this.pending = null;
         this.recorder.start(p);
       }
@@ -502,6 +502,29 @@ describe('practice ghosts and saves', () => {
     expect(Math.max(...gaps)).toBeLessThan(1 / R.GHOST_HZ + STEP);
     expect(Math.min(...gaps)).toBeGreaterThan(1 / R.GHOST_HZ - 0.002);
     expect(times.at(-1)).toBeCloseTo(g.ms / 1000, 2);
+  });
+
+  it('#189: a lap never finished stops growing its recording at GHOST_MAX_S and leaves no ghost; the next lap records as usual', () => {
+    const r = fresh('circuit-1', { practice: true });
+    const c = me(r);
+    const rec = new GhostRecorder();
+    c.crossed = 1; c.lapStartT = 0; rec.start(c);
+    // a car parked for an hour: sampled every step, the recording is capped at the limit's worth, then dropped
+    let most = 0;
+    for (let t = 0; t <= 3600; t += STEP) { rec.sample(c, t); most = Math.max(most, rec.samples.length); }
+    expect(most).toBeLessThanOrEqual((GHOST_MAX_S * R.GHOST_HZ + 2) * 4);
+    expect(rec.overflow).toBe(true);
+    expect(rec.samples).toEqual([]);
+    expect(rec.finish(c, 3600, 'circuit-1', 'sunburst', 'JD', 3_600_000)).toBeNull();
+    expect(rec.active).toBe(false);
+    // the next crossing starts a fresh recording, and a lap inside the limit is packaged as before
+    c.lapStartT = 3600; rec.start(c);
+    expect(rec.overflow).toBe(false);
+    for (let t = 3600; t < 3600 + GHOST_MAX_S - 1; t += STEP) rec.sample(c, t);
+    const g = rec.finish(c, 3600 + GHOST_MAX_S - 1, 'circuit-1', 'sunburst', 'JD', (GHOST_MAX_S - 1) * 1000)!;
+    expect(g.ms).toBe((GHOST_MAX_S - 1) * 1000);
+    expect(g.s.length / 4).toBeGreaterThan((GHOST_MAX_S - 1) * R.GHOST_HZ - 2);
+    expect(g.s.at(-4)).toBe(GHOST_MAX_S - 1);
   });
 
   it('a ghost saved and reloaded replays the path the car drove', () => {

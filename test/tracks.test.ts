@@ -6,7 +6,7 @@ import { LAPS } from './helpers';
 import { PIT_Q } from '../src/pitConst';
 import { seedRandom, NONE, DT, all, me } from './helpers';
 import { SCENERY } from '../src/trackScenery';
-import { trackVersion } from '../server/envelope';
+import { trackVersion, trackVersionInput } from '../server/envelope';
 
 beforeEach(() => seedRandom(11));
 afterEach(() => vi.restoreAllMocks());
@@ -134,5 +134,18 @@ describe('scenery dressing kept apart from the circuit definitions (#188)', () =
     expect(Object.fromEntries(ids.map((id) => [id, trackVersion(id)]))).toEqual({
       'circuit-1': 'bb86da002edc7ed8', 'circuit-2': '18607923b9ca9cab', 'circuit-3': '3d21cef0ff7ad295', 'circuit-4': 'e1568d6b21ee7158', 'circuit-5': '398d6e9264a81059',
     });
+  });
+
+  it('the content version hashes every key of every circuit definition and its dressing (#189)', () => {
+    for (const def of T.TRACKS) {
+      const hashed = trackVersionInput(def.id), sc = SCENERY[def.id] as unknown as Record<string, unknown>;
+      // a field added to the data but not to the hashed list would leave the version blind to it
+      for (const [k, v] of [...Object.entries(def), ...Object.entries(sc)]) {
+        expect(Object.keys(hashed), `${def.id}.${k}`).toContain(k);
+        expect(hashed[k], `${def.id}.${k}`).toBe(v);
+      }
+      // and nothing hashed comes from anywhere else
+      for (const k of Object.keys(hashed)) expect(k in def || k in sc || hashed[k] === undefined, `${def.id}.${k}`).toBe(true);
+    }
   });
 });

@@ -745,23 +745,35 @@ export class Room {
     this.broadcast(msg);
   }
 
-  /** Every member gets the same bytes, so every client sees identical decisions. */
+  /**
+   * Every member gets the same bytes, so every client sees identical decisions. A socket too slow to take them is closed in
+   * the loop, but its seat is disconnected only once every other member has had this message (#189): disconnecting
+   * broadcasts a room update of its own, which sent mid-loop reached the members after the slow one before this message,
+   * so they saw the two updates in the opposite order to the members before it (and kept the stale roster as the last).
+   */
   private broadcast(m: ServerMsg, except?: Peer): void {
     const s = JSON.stringify(m);
-    for (const p of this.parts) if (p.peer && p.peer !== except) this.sendRaw(p, s);
+    const dropped: [Participant, Peer][] = [];
+    for (const p of this.parts) {
+      const peer = p.peer;
+      if (peer && peer !== except && !this.sendRaw(p, peer, s)) dropped.push([p, peer]);
+    }
+    for (const [p, peer] of dropped) this.disconnect(p.id, peer, this.clock);
   }
   private sendTo(peer: Peer, m: ServerMsg): void { try { peer.send(JSON.stringify(m)); } catch { /* closing */ } }
 
-  /** Bounded send queue: a socket that cannot keep up is dropped (and may reconnect) instead of buffering without limit. */
-  private sendRaw(p: Participant, s: string): void {
-    const peer = p.peer!;
+  /**
+   * Bounded send queue: a socket that cannot keep up is dropped (and may reconnect) instead of buffering without limit.
+   * Returns false for a socket it closed as slow; the caller disconnects that seat after its broadcast (see broadcast).
+   */
+  private sendRaw(p: Participant, peer: Peer, s: string): boolean {
     if (peer.bufferedAmount > this.cfg.sendBufferMax) {
       this.log.warn('room.slow_client', { room: this.id, participant: p.id, buffered: peer.bufferedAmount });
       peer.close(4008, 'slow');
-      this.disconnect(p.id, peer, this.clock);
-      return;
+      return false;
     }
     try { peer.send(s); } catch { /* the close handler disconnects the seat */ }
+    return true;
   }
 }
 

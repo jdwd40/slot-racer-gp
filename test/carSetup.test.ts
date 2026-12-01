@@ -311,7 +311,7 @@ describe('local records compare only within one setup and tuning', () => {
     const rec = new GhostRecorder();
     const c = r.car('a')!;
     c.crossed = 1; rec.start(c);
-    const g = rec.finish(c, 12, 'circuit-1', 'sunburst', 'JD', 12000);
+    const g = rec.finish(c, 12, 'circuit-1', 'sunburst', 'JD', 12000)!;
     expect([g.setup, g.tuning]).toEqual(['speed', carSetup('speed').tuning]);
   });
 

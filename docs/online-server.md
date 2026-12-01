@@ -347,7 +347,7 @@ Node 22 is the pinned runtime for the client build, the tests and the room serve
 The production unit runs Node with `--max-old-space-size=96`, `MemoryMax=256M` (with `MemoryHigh=200M`), `CPUQuota=60%`, `TasksMax=48` and `SLOTRUSH_ROOM_CAP=6`. Locally measured on the packed release in production mode, with PostgreSQL attached and the same Node flags, on the build host. These are diagnostics, not the production host.
 
 - **Idle:** RSS 75–84 MB, heap about 13 MB.
-- **At the cap, 6 rooms × 4 humans racing for 60 s** (24 sockets, 20 state messages a second each): RSS peak 98.7 MB, heap 16 MB, **9.1% of one core**, worst tick 2.1 ms, about 84 KB/s per client (about 2 MB/s, or 16 Mbit/s, in total). That was protocol v1; v2 states are about 8 times smaller (*State messages*).
+- **At the cap, 6 rooms × 4 humans racing for 60 s** (24 sockets, 20 state messages a second each): RSS peak 98.7 MB, heap 16 MB, **9.1% of one core**, worst tick 2.1 ms, about 84 KB/s per client (about 2 MB/s, or 16 Mbit/s, in total). That was protocol v1; v2 states are about 8 times smaller (*State messages*): about 600 bytes a frame, about 12 KB/s per player at 20 Hz, measured live on 2026-12-01 ([online-evidence.md](online-evidence.md#resource-measurements)).
 - **Tick percentiles (#54).** Same setup, rebuilt at `bda6285` (Node 26.7.0, PostgreSQL 18, 4-vCPU shared build host, production mode, `--max-old-space-size=96`). `ticks` are the tick work, `lag` the tick timer's lateness. The polled decayed `tickMaxMs` (the old `worstTickMs`) is shown for comparison.
 
   | Workload | Duration | Ticks | p50 / p95 / p99 / max (ms) | Lag p99 / max (ms) | CPU | RSS peak | Old `worstTickMs` |
