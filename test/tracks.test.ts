@@ -5,6 +5,8 @@ import { Race, VMAX, AI_GRIP, AUTO } from '../src/race';
 import { LAPS } from './helpers';
 import { PIT_Q } from '../src/pitConst';
 import { seedRandom, NONE, DT, all, me } from './helpers';
+import { SCENERY } from '../src/trackScenery';
+import { trackVersion } from '../server/envelope';
 
 beforeEach(() => seedRandom(11));
 afterEach(() => vi.restoreAllMocks());
@@ -122,5 +124,15 @@ describe('full race', () => {
       expect(c.pitStops).toBeGreaterThanOrEqual(1); // a 13-lap race needs fuel
     }
     expect(r.order()[0]).toBe(res[0].car);
+  });
+});
+
+describe('scenery dressing kept apart from the circuit definitions (#188)', () => {
+  it('every circuit has its dressing, and the content versions are unchanged by the split', () => {
+    expect(Object.keys(SCENERY).sort()).toEqual([...ids].sort());
+    // the versions results were stored under before the split (origin/main 2d2aef8)
+    expect(Object.fromEntries(ids.map((id) => [id, trackVersion(id)]))).toEqual({
+      'circuit-1': 'bb86da002edc7ed8', 'circuit-2': '18607923b9ca9cab', 'circuit-3': '3d21cef0ff7ad295', 'circuit-4': 'e1568d6b21ee7158', 'circuit-5': '398d6e9264a81059',
+    });
   });
 });
