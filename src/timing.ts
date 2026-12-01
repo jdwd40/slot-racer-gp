@@ -64,3 +64,44 @@ export function copyPose(p: Pose, out: Pose): Pose {
   out.x = p.x; out.y = p.y; out.z = p.z; out.h = p.h; out.roll = p.roll; out.pitch = p.pitch;
   return out;
 }
+
+/**
+ * The poses the frame loop draws (#187), kept in objects reused frame after frame: each car's pose before the latest
+ * simulation step (`prev`), the Pose each car blends into, and the array of drawn poses handed to the view and camera.
+ * A car's own state stands in for its pose where nothing is blended (it is only read from there).
+ */
+export class PoseBuffer {
+  prev: Pose[] = [];
+  private into: Pose[] = [];
+  private readonly drawn: Pose[] = [];
+  constructor(cars: readonly Pose[]) { this.reset(cars); }
+
+  /** A new race: fresh poses for its cars. */
+  reset(cars: readonly Pose[]): void {
+    this.prev = cars.map((c) => copyPose(c, { x: 0, y: 0, z: 0, h: 0, roll: 0, pitch: 0 }));
+    this.into = cars.map((c) => copyPose(c, { x: 0, y: 0, z: 0, h: 0, roll: 0, pitch: 0 }));
+  }
+
+  /** Before a simulation step: remember where every car is (in place; rebuilt only if the field changed size). */
+  snapshot(cars: readonly Pose[]): void {
+    if (this.prev.length !== cars.length || this.into.length !== cars.length) { this.reset(cars); return; }
+    for (let i = 0; i < cars.length; i++) copyPose(cars[i], this.prev[i]);
+  }
+
+  /** Offline: each car `alpha` of the way from its previous pose to its live state. */
+  blend(cars: readonly Pose[], alpha: number): Pose[] {
+    if (this.prev.length !== cars.length || this.into.length !== cars.length) this.reset(cars);
+    const out = this.drawn;
+    out.length = cars.length;
+    for (let i = 0; i < cars.length; i++) out[i] = blendPose(this.prev[i], cars[i], alpha, this.into[i]);
+    return out;
+  }
+
+  /** Online: each car's buffered snapshot pose, or its own state where the snapshot has none. */
+  sampled<C extends Pose & { id: string }>(cars: readonly C[], at: ReadonlyMap<string, Pose> | null): Pose[] {
+    const out = this.drawn;
+    out.length = cars.length;
+    for (let i = 0; i < cars.length; i++) out[i] = at?.get(cars[i].id) ?? cars[i];
+    return out;
+  }
+}

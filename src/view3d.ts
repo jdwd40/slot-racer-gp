@@ -20,23 +20,6 @@ const MARKER_PX = 20;      // ring radius in CSS pixels once zoomed out, whateve
 const MARKER_MIN = 1.25;   // world units: never tighter than the car in close views
 const TILT = THREE.MathUtils.degToRad(13);
 
-/** What main.ts hands each frame for the cars and the player marker. */
-export interface CarsFrame {
-  race: Race;
-  poses: Pose[];
-  dt: number;
-  time: number;
-  /** index of the local driver's car in race.cars */
-  meIdx: number;
-  /** the local driver's car is on the lower level of a crossing */
-  under: boolean;
-  /** the player marker should be showing (overview views, beneath a bridge) */
-  markerWanted: boolean;
-  /** the view's world height (main.ts curSpan) and the box height in CSS pixels */
-  span: number;
-  vpH: number;
-}
-
 export class View3D {
   readonly renderer: THREE.WebGLRenderer;
   readonly scene = new THREE.Scene();
@@ -185,8 +168,13 @@ export class View3D {
     this.sun.target.position.set(target.x, 0, target.z);
   }
 
-  syncCars(f: CarsFrame): void {
-    const { race, poses, dt, time } = f;
+  /**
+   * The cars and the player marker, every frame. Plain arguments rather than one object, so nothing is allocated (#187):
+   * `meIdx` the local driver's car in race.cars; `under` that car is on the lower level of a crossing; `markerWanted` the
+   * player marker should show (overview views, beneath a bridge); `span` the view's world height (main.ts curSpan) and
+   * `vpH` the box height in CSS pixels.
+   */
+  syncCars(race: Race, poses: Pose[], dt: number, time: number, meIdx: number, under: boolean, markerWanted: boolean, span: number, vpH: number): void {
     const cars = race.cars;
     // plain loops (#187): no closure or iterator per frame
     for (let i = 0; i < cars.length; i++) {
@@ -211,19 +199,19 @@ export class View3D {
       dimCar(v, c.away);
     }
     // bridge decks turn translucent while the player drives beneath them
-    const target = f.under ? 0.28 : 1;
+    const target = under ? 0.28 : 1;
     this.bridgeFade += (target - this.bridgeFade) * Math.min(1, dt * 8);
     const bridgeMats = this.world.bridgeMats;
     for (let k = 0; k < bridgeMats.length; k++) bridgeMats[k].opacity = this.bridgeFade;
     const marker = this.marker;
-    this.markerFade += ((f.markerWanted ? 1 : 0) - this.markerFade) * Math.min(1, dt * 8);
+    this.markerFade += ((markerWanted ? 1 : 0) - this.markerFade) * Math.min(1, dt * 8);
     marker.visible = this.markerFade > 0.02;
     if (marker.visible) {
-      const mp = poses[f.meIdx];
+      const mp = poses[meIdx];
       marker.position.set(mp.x, mp.z + Y0 + 0.05, -mp.y);
       marker.quaternion.copy(this.camera.quaternion);
       // span is the world height of the view, so this holds a constant on-screen size
-      marker.scale.setScalar(Math.max(MARKER_MIN, (MARKER_PX * f.span) / f.vpH) * (1 + Math.sin(time * 3) * 0.04));
+      marker.scale.setScalar(Math.max(MARKER_MIN, (MARKER_PX * span) / vpH) * (1 + Math.sin(time * 3) * 0.04));
       const parts = marker.children;
       for (let k = 0; k < parts.length; k++) ((parts[k] as THREE.Mesh).material as THREE.MeshBasicMaterial).opacity = this.markerFade;
     }

@@ -89,6 +89,8 @@ export class Hud {
   miniFor: { race: Race | null; phase: string; me: DriverId | null; watch: DriverId | null } = { race: null, phase: '', me: null, watch: null };
   /** how many times the minimap's cars have been drawn (diagnostics and tests) */
   miniDraws = 0;
+  /** the extras handed to frame() by main.ts, refilled every frame by extras() (#187) */
+  private readonly extra: HudExtra = { mode: 'race', pbMs: 0, round: '', me: SOLO_ID, doneT: null, spec: null };
   /** the chip list update() fills (#187: reused, not a new array every frame) */
   private readonly chips: string[] = [];
 
@@ -248,6 +250,13 @@ export class Hud {
     const display = shown ? '' : 'none';
     if (this.root.style.display !== display) this.root.style.display = display;
     if (shown) this.update(race, dt, time, x); else { this.tickToast(dt); this.miniAge = Infinity; }
+  }
+
+  /** frame()'s extras in one reused object (#187): main.ts fills it every frame instead of making a new one. */
+  extras(mode: HudExtra['mode'], me: DriverId, pbMs: number, doneT: number | null, spec: SpecView | null, round: string): HudExtra {
+    const x = this.extra;
+    x.mode = mode; x.me = me; x.pbMs = pbMs; x.doneT = doneT; x.spec = spec; x.round = round;
+    return x;
   }
 
   tickToast(dt: number): void {
