@@ -8,28 +8,40 @@ import { Car } from './race';
 import type { CarVisual } from './carModel';
 import { GhostData, GHOST_HZ, GHOST_VERSION } from './records';
 
+/**
+ * #189: the longest lap a ghost is recorded for, in seconds (several times any real lap, pit stops and spins included). A lap
+ * left unfinished (the car parked in practice, say) stops growing its recording here: the samples are dropped and the lap,
+ * when it is finished at last, still counts on the boards but leaves no ghost (finish returns null).
+ */
+export const GHOST_MAX_S = 300;
+
 export class GhostRecorder {
   samples: number[] = [];
   t0 = 0; u0 = 0; lastT = -1;
   active = false;
+  /** the lap in progress ran past GHOST_MAX_S: its recording was dropped */
+  overflow = false;
 
   /** start a fresh recording at a timing-line crossing */
   start(c: Car): void {
     this.samples = []; this.t0 = c.lapStartT; this.u0 = T.FINISH_S + (c.crossed - 1) * T.L; this.lastT = -1; this.active = true;
+    this.overflow = false;
     this.sample(c, c.lapStartT);
   }
   stop(): void { this.active = false; }
   sample(c: Car, raceTime: number): void {
-    if (!this.active || c.mode === 'off' || c.mode === 'tow') return;
+    if (!this.active || this.overflow || c.mode === 'off' || c.mode === 'tow') return;
     const t = raceTime - this.t0;
+    if (t > GHOST_MAX_S) { this.overflow = true; this.samples = []; return; }
     if (t - this.lastT < 1 / GHOST_HZ - 1e-6) return;
     this.lastT = t;
     this.samples.push(+t.toFixed(3), +(c.u - this.u0).toFixed(3), +c.d.toFixed(3), +c.yawOff.toFixed(3));
   }
-  /** package the finished lap (called at the next crossing) */
-  finish(c: Car, raceTime: number, track: string, car: string, initials: string, ms: number): GhostData {
+  /** package the finished lap (called at the next crossing); null for a lap whose recording overflowed (GHOST_MAX_S) */
+  finish(c: Car, raceTime: number, track: string, car: string, initials: string, ms: number): GhostData | null {
     // the lap's own setup and tuning (#133): a ghost is only ever challenged with the same pair
     this.sample(c, raceTime);
+    if (this.overflow) { this.active = false; this.samples = []; return null; }
     // final sample exactly on the line
     const dur = ms / 1000;
     this.samples.push(+dur.toFixed(3), +T.L.toFixed(3), +c.d.toFixed(3), 0);

@@ -328,7 +328,7 @@ function onPlayerCross(): void {
       const data = recorder.finish(p, race.raceTime, T.DEF.id, carId, R.currentInitials(), ms);
       const rec = R.submitLap('practice', T.DEF.id, R.currentInitials(), carId, ms, p.setup.id);
       if (rec) freshIds.add(rec.id);
-      if (pbMs === 0 || ms < pbMs) {
+      if (data && (pbMs === 0 || ms < pbMs)) {   // (no ghost for a lap past GHOST_MAX_S: it never sets the ghost PB)
         const first = pbMs === 0;
         pbMs = Math.round(ms);
         R.saveGhost(data); ghost.setData(data);

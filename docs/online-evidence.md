@@ -57,12 +57,16 @@ The files are `test/server/room.test.ts` (in-process, manual clock), `ws.test.ts
 
 The release was packed and run in production mode with PostgreSQL, `--max-old-space-size=96 --max-semi-space-size=2` and `UV_THREADPOOL_SIZE=2`. The per-address connection cap was raised only so that one loopback address could open 24 sockets. Load: `scripts/load-check.mjs`, with 6 rooms (the configured cap) × 4 human sockets each, all racing for 60 s, 20 state messages a second per socket. These figures are from the build host, not the production host: diagnostics only.
 
-| Node | Idle RSS | Peak RSS (VmHWM) | Heap | CPU (one core) | Worst tick | Per client |
+| Node | Idle RSS | Peak RSS (VmHWM) | Heap | CPU (one core) | Worst tick | Per client (protocol v1, superseded: see below) |
 | --- | --- | --- | --- | --- | --- | --- |
 | 26.7.0 | 75–84 MB | 98.7 MB | 16 MB | 9.1% | 2.1 ms | 20 msg/s, 84 KB/s |
 | 22.23.4 | 84 MB | 99.5 MB | 13 MB | 9.2% | 4.3 ms | 20 msg/s, 84 KB/s |
 
-This is under the 150 MB RSS target and well inside `MemoryMax=256M`. The CPU figure is far below the 60% quota even if the shared vCPU is several times slower. Total egress at the cap is about 2 MB/s. Bandwidth is the limit to watch: lower `SLOTRUSH_SNAPSHOT_HZ` to reduce it. The figures were not measured on the production host, and systemd limits were not exercised: no root access and no host access by design.
+This is under the 150 MB RSS target and well inside `MemoryMax=256M`. The CPU figure is far below the 60% quota even if the shared vCPU is several times slower. Bandwidth is the limit to watch: lower `SLOTRUSH_SNAPSHOT_HZ` to reduce it.
+
+**Per-player bandwidth now (protocol v2).** The 84 KB/s per client above (about 2 MB/s in total at the cap) was measured under protocol v1, which sent the whole race snapshot as plain JSON in every `state`. Since v2 (#67) a `state` is a keyframe or a delta (see *State messages* in [online-server.md](online-server.md)), and the current figure is about **12 KB/s per player**: an average `state` frame of about 600 bytes × 20 frames a second. At the cap (6 rooms × 4 humans, 24 sockets) that is about 290 KB/s (about 2.3 Mbit/s) of state traffic in total. WebSocket compression stays off, so these are the bytes on the wire before TLS and framing.
+
+How it was measured (2026-12-01): `node scripts/online-check.mjs race2 --url https://slotrush.jdwd40.com`, the read-only production check (one room, two browsers, AI fill to four cars, raced to the finish). Each page counts every `state` frame its WebSocket receives and its size in UTF-8 bytes, before the game decodes it (`window.__lat.stateN` / `stateBytes`), and the check reports the average size and the rate from the first frame to the last (`evidence.race2.stateFrames`). Both browsers saw `avgBytes` 604 and 605 at 20 frames a second (the default `SLOTRUSH_SNAPSHOT_HZ`): 605 B × 20/s ≈ 12.1 KB/s. The same check on a local server gates each browser at under 1.5 KB a frame and within 25% of the snapshot rate. The frame size depends on the number of cars (this was a four-car race) and the average includes the periodic keyframes. The figures were not measured on the production host, and systemd limits were not exercised: no root access and no host access by design.
 
 Single race step: about 37 µs for 4 cars on the build host. A synchronous `runOut()` of the old kind measured 334 ms, which is why the server uses the new live run-on.
 

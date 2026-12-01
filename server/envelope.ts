@@ -2,8 +2,8 @@
 // Storage (later account statistics) consumes it idempotently by raceId; see server/results.ts.
 import { createHash } from 'node:crypto';
 import type { Standing } from '../src/race';
-import { TRACKS } from '../src/track';
-import { SCENERY } from '../src/trackScenery';
+import { TRACKS, type TrackDef } from '../src/track';
+import { SCENERY, type TrackScenery } from '../src/trackScenery';
 import { PROTOCOL_VERSION, RULES_VERSION, type ChampionshipTag, type LiveryId, type Mode, type RoomSettings } from '../src/net/protocol';
 import type { SetupId } from '../src/carSetup';
 import type { DriverDebrief } from '../src/debrief';
@@ -47,17 +47,23 @@ export interface ResultEnvelope {
 }
 
 const trackVersions = new Map<string, string>();
+/**
+ * What a circuit's content version hashes: its definition and its scenery dressing as one object, in the key order of the
+ * single definition it was before the 3D-only dressing moved out (#188), so every version stays what it was; a change to
+ * either part still changes it. The `satisfies` makes a field added to TrackDef or TrackScenery a type error until it is
+ * listed here (and test/tracks.test.ts checks every key of every definition and dressing against the result).
+ */
+export function trackVersionInput(id: string): Record<string, unknown> {
+  const def = TRACKS.find((d) => d.id === id);
+  if (!def) throw new Error(`unknown track ${id}`);
+  const { theme, segs, squeezeSeg, switches, elev, banked } = def, sc = SCENERY[id];
+  return { id, theme, segs, squeezeSeg, switches, barriers: sc.barriers, stands: sc.stands, ads: sc.ads, tyreSegs: sc.tyreSegs, marshals: sc.marshals, elev, banked, fences: sc.fences, boards: sc.boards } satisfies Record<keyof TrackDef | keyof TrackScenery, unknown>;
+}
 /** Content version of a circuit definition: changes whenever its geometry or layout data changes. */
 export function trackVersion(id: string): string {
   let v = trackVersions.get(id);
   if (!v) {
-    const def = TRACKS.find((d) => d.id === id);
-    if (!def) throw new Error(`unknown track ${id}`);
-    // hashed as one object in the key order of the single definition it was before the 3D-only dressing moved out (#188), so
-    // every version stays what it was; a change to either part still changes it
-    const { theme, segs, squeezeSeg, switches, elev, banked } = def, sc = SCENERY[id];
-    const whole = { id, theme, segs, squeezeSeg, switches, barriers: sc.barriers, stands: sc.stands, ads: sc.ads, tyreSegs: sc.tyreSegs, marshals: sc.marshals, elev, banked, fences: sc.fences, boards: sc.boards };
-    v = createHash('sha256').update(JSON.stringify(whole)).digest('hex').slice(0, 16);
+    v = createHash('sha256').update(JSON.stringify(trackVersionInput(id))).digest('hex').slice(0, 16);
     trackVersions.set(id, v);
   }
   return v;

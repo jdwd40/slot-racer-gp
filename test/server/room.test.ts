@@ -406,6 +406,23 @@ describe('controls, actions and reconnection', () => {
     expect(peers[1].closed).toMatchObject({ code: 4008 });
     expect(room.participant(ids[1])).toMatchObject({ peer: null, left: false });
   });
+
+  it('#189: a slow client dropped mid-broadcast does not reorder room updates for the members after it', () => {
+    const h = harness();
+    const { room, peers, ids } = lobby(h, 3);
+    for (const p of peers) p.msgs = [];
+    // the middle seat is too slow: the ready toggle's room update closes it part-way through the broadcast
+    peers[1].bufferedAmount = h.cfg.sendBufferMax + 1;
+    expect(room.handle(ids[2], { t: 'ready', ready: true }, h.now)).toBe(null);
+    expect(peers[1].closed).toMatchObject({ code: 4008 });
+    const seen = (p: FakePeer) => p.of('room').map((m) => m.room.participants.map((x) => `${x.ready ? 'R' : '-'}${x.connected ? 'C' : 'x'}`).join(' '));
+    // both remaining members get the ready update first and the disconnect second (before #189 the member after the slow
+    // seat got them the other way round, ending on the stale roster that still showed the dropped seat connected)
+    expect(seen(peers[0])).toEqual(['-C -C RC', '-C -x RC']);
+    expect(seen(peers[2])).toEqual(seen(peers[0]));
+    expect(pub(peers[2]).participants[1].connected).toBe(false);
+    expect(room.participant(ids[1])).toMatchObject({ peer: null, left: false });
+  });
 });
 
 describe('races, results and timing', () => {
