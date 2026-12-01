@@ -340,7 +340,9 @@ export function buildWorld(): World {
     root.add(mesh(ribbon(s, s + 0.7, () => -T.LANE_HALF - T.TRACK_EDGE + 0.12, () => -T.LANE_HALF - T.TRACK_EDGE + 0.04, Y0 + 0.0035, 0.35), cyan));
   }
   // stop-and-go penalty box: hatched yellow/black stretch of pit lane with a STOP board
-  const penGlow = new THREE.MeshBasicMaterial({ color: 0xff4444, transparent: true, opacity: 0, side, depthWrite: false });
+  // the glows are flat ribbons: one pass draws them exactly as three.js's two-pass double-sided transparency would, without
+  // flagging the material for a program lookup twice every frame (#187); hidden while fully faded (opacity 0: nothing to draw)
+  const penGlow = new THREE.MeshBasicMaterial({ color: 0xff4444, transparent: true, opacity: 0, side, depthWrite: false, forceSinglePass: true, visible: false });
   {
     const hatch = canvasTex(128, 32, (g) => { g.fillStyle = '#e8c21a'; g.fillRect(0, 0, 128, 32); g.fillStyle = '#17181c'; for (let x = -32; x < 128; x += 32) { g.beginPath(); g.moveTo(x, 32); g.lineTo(x + 16, 32); g.lineTo(x + 48, 0); g.lineTo(x + 32, 0); g.closePath(); g.fill(); } });
     hatch.wrapS = THREE.RepeatWrapping; hatch.repeat.set(3, 1);
@@ -373,7 +375,7 @@ export function buildWorld(): World {
     // back line across the bay, in the owner's colour too
     root.add(mesh(ribbon(bs - T.BAY_HALF, bs + T.BAY_HALF, () => T.BAY_D - 0.6, () => T.BAY_D - 0.48, Y0 + 0.0035, 0.1), tc));
     slotAndRails(bs - 1.2, bs, (s) => T.PIT_D + (T.BAY_D - T.PIT_D) * T.smooth((s - (bs - 1.2)) / 1.2), 0.1);
-    const gm = new THREE.MeshBasicMaterial({ color: 0x3cff8a, transparent: true, opacity: 0, side, depthWrite: false });
+    const gm = new THREE.MeshBasicMaterial({ color: 0x3cff8a, transparent: true, opacity: 0, side, depthWrite: false, forceSinglePass: true, visible: false });
     bayGlow.push(gm);
     root.add(mesh(ribbon(bs - T.BAY_HALF + 0.08, bs + T.BAY_HALF - 0.08, () => T.BAY_D - 0.52, () => T.PIT_D - 0.5, Y0 + 0.0055, 0.3), gm, noShadow));
     // fuel rig, hose, crew, pit board and a tyre trolley

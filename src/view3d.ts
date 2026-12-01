@@ -20,23 +20,6 @@ const MARKER_PX = 20;      // ring radius in CSS pixels once zoomed out, whateve
 const MARKER_MIN = 1.25;   // world units: never tighter than the car in close views
 const TILT = THREE.MathUtils.degToRad(13);
 
-/** What main.ts hands each frame for the cars and the player marker. */
-export interface CarsFrame {
-  race: Race;
-  poses: Pose[];
-  dt: number;
-  time: number;
-  /** index of the local driver's car in race.cars */
-  meIdx: number;
-  /** the local driver's car is on the lower level of a crossing */
-  under: boolean;
-  /** the player marker should be showing (overview views, beneath a bridge) */
-  markerWanted: boolean;
-  /** the view's world height (main.ts curSpan) and the box height in CSS pixels */
-  span: number;
-  vpH: number;
-}
-
 export class View3D {
   readonly renderer: THREE.WebGLRenderer;
   readonly scene = new THREE.Scene();
@@ -44,11 +27,19 @@ export class View3D {
   private readonly sun = new THREE.DirectionalLight(0xfff1dc, 2.1);
   world: World;
   private visuals: CarVisual[] = [];
-  private readonly arrowMat = new THREE.MeshBasicMaterial({ color: 0xffd23f, transparent: true, opacity: 0.85, depthWrite: false, side: THREE.DoubleSide });
-  private readonly pitArrowMat = new THREE.MeshBasicMaterial({ color: 0x22d3ee, transparent: true, opacity: 0.85, depthWrite: false, side: THREE.DoubleSide });
+  // flat ribbons: drawn in one pass, which looks the same as three.js's two-pass double-sided transparency and does not flag
+  // the material for a program lookup twice every frame (#187)
+  private readonly arrowMat = new THREE.MeshBasicMaterial({ color: 0xffd23f, transparent: true, opacity: 0.85, depthWrite: false, side: THREE.DoubleSide, forceSinglePass: true });
+  private readonly pitArrowMat = new THREE.MeshBasicMaterial({ color: 0x22d3ee, transparent: true, opacity: 0.85, depthWrite: false, side: THREE.DoubleSide, forceSinglePass: true });
   readonly laneArrow = new THREE.Mesh(new THREE.BufferGeometry(), this.arrowMat);
   readonly pitArrow: THREE.Mesh;
-  private laneArrowKey = '';
+  /** the switch start and lanes the lane arrow was built for (NaN: none yet); numbers, so no key string per frame (#187) */
+  private laneS0 = NaN; private laneFrom = NaN; private laneTo = NaN;
+  /**
+   * The image-based lighting (#187): the PMREM render target behind scene.environment. The generator and the RoomEnvironment
+   * scene it was baked from are freed as soon as it is made; this target lives as long as the view and dispose() frees it.
+   */
+  private readonly envTarget: THREE.WebGLRenderTarget;
   /**
    * The player marker: shown in overview views and, through the deck, beneath a bridge. It sits outside the car's group so
    * the tow and recovery blinks leave it steady, and it draws over everything so decks can't hide it.
@@ -81,8 +72,15 @@ export class View3D {
 
     const scene = this.scene;
     scene.background = new THREE.Color(0x2b2420);
+    // the generator keeps its own ping-pong render target (same size as the result), blur material and LOD planes until it is
+    // disposed, and RoomEnvironment its geometries, materials and instance buffer: neither is needed once the map is baked (#187)
     const pmrem = new THREE.PMREMGenerator(renderer);
-    scene.environment = pmrem.fromScene(new RoomEnvironment(), 0.04).texture;
+    const room = new RoomEnvironment();
+    this.envTarget = pmrem.fromScene(room, 0.04);
+    pmrem.dispose();
+    // not room.dispose(): that frees geometries and materials but not the instance buffer of its InstancedMesh of boxes
+    disposeObject(room);
+    scene.environment = this.envTarget.texture;
     scene.environmentIntensity = 0.3;
 
     this.camera = new THREE.PerspectiveCamera(38, size.w / size.h, 0.5, 600);
@@ -122,7 +120,7 @@ export class View3D {
   }
 
   /** A new race: the lane arrow is drawn afresh for it. */
-  resetArrows(): void { this.laneArrow.visible = false; this.laneArrowKey = ''; }
+  resetArrows(): void { this.laneArrow.visible = false; this.laneS0 = NaN; }
 
   /** One car model per car of `race`, the local driver's marked; the bays are painted from `bays`. */
   rebuildCars(race: Race, isMe: (c: Car) => boolean, bays: BayPaint[]): void {
@@ -170,9 +168,17 @@ export class View3D {
     this.sun.target.position.set(target.x, 0, target.z);
   }
 
-  syncCars(f: CarsFrame): void {
-    const { race, poses, dt, time } = f;
-    race.cars.forEach((c, i) => {
+  /**
+   * The cars and the player marker, every frame. Plain arguments rather than one object, so nothing is allocated (#187):
+   * `meIdx` the local driver's car in race.cars; `under` that car is on the lower level of a crossing; `markerWanted` the
+   * player marker should show (overview views, beneath a bridge); `span` the view's world height (main.ts curSpan) and
+   * `vpH` the box height in CSS pixels.
+   */
+  syncCars(race: Race, poses: Pose[], dt: number, time: number, meIdx: number, under: boolean, markerWanted: boolean, span: number, vpH: number): void {
+    const cars = race.cars;
+    // plain loops (#187): no closure or iterator per frame
+    for (let i = 0; i < cars.length; i++) {
+      const c = cars[i];
       const v = this.visuals[i];
       const pose = poses[i];
       v.group.position.set(pose.x, pose.z, -pose.y);
@@ -185,26 +191,29 @@ export class View3D {
         v.body.rotation.x = c.wobble * Math.sin(time * 31 + i) * 0.12;
         v.body.rotation.z = -Math.min(0.06, c.v * 0.004) * (c.throttle - c.brake * 0.6);
       }
-      for (const w of v.wheels) w.rotation.z -= (c.v * dt) / 0.12;
+      const wheels = v.wheels;
+      for (let k = 0; k < wheels.length; k++) wheels[k].rotation.z -= (c.v * dt) / 0.12;
       const blink = c.mode === 'tow' ? Math.floor(time * 8) % 2 === 0 && c.towT < 0.9 : c.recoverT > 0 ? Math.floor(time * 12) % 2 === 0 : true;
       v.group.visible = blink;
       // held for an away driver (#74, Car.away from the server's snapshot): out of traffic, so drawn see-through on every client
       dimCar(v, c.away);
-    });
+    }
     // bridge decks turn translucent while the player drives beneath them
-    const target = f.under ? 0.28 : 1;
+    const target = under ? 0.28 : 1;
     this.bridgeFade += (target - this.bridgeFade) * Math.min(1, dt * 8);
-    for (const m of this.world.bridgeMats) m.opacity = this.bridgeFade;
+    const bridgeMats = this.world.bridgeMats;
+    for (let k = 0; k < bridgeMats.length; k++) bridgeMats[k].opacity = this.bridgeFade;
     const marker = this.marker;
-    this.markerFade += ((f.markerWanted ? 1 : 0) - this.markerFade) * Math.min(1, dt * 8);
+    this.markerFade += ((markerWanted ? 1 : 0) - this.markerFade) * Math.min(1, dt * 8);
     marker.visible = this.markerFade > 0.02;
     if (marker.visible) {
-      const mp = poses[f.meIdx];
+      const mp = poses[meIdx];
       marker.position.set(mp.x, mp.z + Y0 + 0.05, -mp.y);
       marker.quaternion.copy(this.camera.quaternion);
       // span is the world height of the view, so this holds a constant on-screen size
-      marker.scale.setScalar(Math.max(MARKER_MIN, (MARKER_PX * f.span) / f.vpH) * (1 + Math.sin(time * 3) * 0.04));
-      for (const m of marker.children) ((m as THREE.Mesh).material as THREE.MeshBasicMaterial).opacity = this.markerFade;
+      marker.scale.setScalar(Math.max(MARKER_MIN, (MARKER_PX * span) / vpH) * (1 + Math.sin(time * 3) * 0.04));
+      const parts = marker.children;
+      for (let k = 0; k < parts.length; k++) ((parts[k] as THREE.Mesh).material as THREE.MeshBasicMaterial).opacity = this.markerFade;
     }
   }
 
@@ -214,15 +223,15 @@ export class View3D {
     // lane change arrow: a pit route draws its choice for the next switch, straight when that means staying in lane
     const route = race.nextRoute(p);
     if (p.laneReq || p.change || route) {
-      const sw = p.change ? { s0: p.change.s0, s1: p.change.s1 } : race.nextSwitch(p);
+      // the change itself or the next switch: both carry s0/s1, so nothing is copied per frame (#187)
+      const sw: { s0: number; s1: number } = p.change ?? race.nextSwitch(p);
       const from = p.change ? p.change.from : Math.sign(p.laneSide) || 1;
       const to = p.change ? p.change.to : route ? route.to : -from;
-      const key = `${sw.s0}:${from}:${to}`;
-      if (key !== this.laneArrowKey) {
-        this.laneArrowKey = key;
+      if (sw.s0 !== this.laneS0 || from !== this.laneFrom || to !== this.laneTo) {
+        this.laneS0 = sw.s0; this.laneFrom = from; this.laneTo = to;
         laneArrow.geometry.dispose();
-        const len = sw.s1 - sw.s0;
-        laneArrow.geometry = arrowGeometry(sw.s0 - 2.5, sw.s1 + 1.2, (s) => T.LANE_HALF * (from + (to - from) * T.smooth((s - sw.s0) / len)), 0.16);
+        const s0 = sw.s0, s1 = sw.s1, len = s1 - s0;
+        laneArrow.geometry = arrowGeometry(s0 - 2.5, s1 + 1.2, (s) => T.LANE_HALF * (from + (to - from) * T.smooth((s - s0) / len)), 0.16);
       }
       laneArrow.visible = true;
       arrowMat.opacity = p.change ? 0.35 : 0.55 + Math.sin(time * 8) * 0.3;
@@ -238,25 +247,53 @@ export class View3D {
     }
     // the player's own bay glows while the car is heading for it (cyan, pulsing) and while it stands in it (green); no other bay is offered
     const bound = (p.mode === 'pitlane' && p.pitFuel && !p.serviced) || ((p.mode === 'race') && p.sgCtl && p.sgOwed <= 0);
-    world.bayGlow.forEach((m, j) => {
+    const glow = world.bayGlow;
+    for (let j = 0; j < glow.length; j++) {
+      const m = glow[j];
       const own = j === p.bayHome;
       const inIt = (p.mode === 'service' || p.mode === 'bayIn') && p.bay === j;
       m.color.setHex(inIt ? 0x3cff8a : 0x7dd3fc);
       m.opacity = inIt ? 0.45 : own && bound && race.bayFree(j, p) ? 0.25 + Math.sin(time * 7) * 0.15 : 0;
-    });
+      m.visible = m.opacity > 0;
+    }
     // penalty box: pulses red while the player owes a stop-and-go, solid while serving
     const owes = p.sgOwed > 0 && !p.finished;
     world.penGlow.opacity = !owes ? 0 : p.sgServing ? 0.5 : 0.25 + Math.sin(time * 7) * 0.15;
+    world.penGlow.visible = world.penGlow.opacity > 0;
     world.penGlow.color.setHex(p.sgServing ? 0x3cff8a : 0xff4444);
-    world.startLights.forEach((m, i) => {
+    const lights = world.startLights;
+    for (let i = 0; i < lights.length; i++) {
+      const m = lights[i];
       const on = race.phase === 'countdown' && i < race.lights;
       m.emissive.setHex(on ? 0xff1a1a : 0x000000);
       m.emissiveIntensity = on ? 3 : 0;
       m.color.setHex(on ? 0xff3333 : 0x330000);
-    });
+    }
   }
 
   render(): void { this.renderer.render(this.scene, this.camera); }
+
+  /**
+   * Tear the view down (#187): every geometry, material and texture in the scene (circuit, cars, ghost, marker, arrows), the
+   * baked environment map's render target and the shadow map, then the renderer and its WebGL context; the canvas leaves the
+   * page. The view cannot be used afterwards: a new View3D is built in its place. Returns the geometries and textures the
+   * renderer still counted once the scene, environment and shadow map were freed, just before it was disposed (diagnostics:
+   * no geometry, and at most one texture, three.js's own PBR lookup texture, which it shares between renderers and leaves to
+   * the lost context).
+   */
+  dispose(): { geometries: number; textures: number } {
+    disposeObject(this.scene);
+    this.scene.environment = null;
+    this.envTarget.dispose();
+    const map = this.sun.shadow.map;
+    if (map) { map.dispose(); this.sun.shadow.map = null; }
+    this.visuals = [];
+    const { geometries, textures } = this.renderer.info.memory;
+    this.renderer.dispose();
+    this.renderer.forceContextLoss();
+    this.renderer.domElement.remove();
+    return { geometries, textures };
+  }
 
   /** diagnostics (__game.info) */
   info(): { calls: number; tris: number; objects: number; frames: number; geometries: number; textures: number; antialias: boolean; shadows: boolean; castShadow: boolean; shadowMap: [number, number] | null } {

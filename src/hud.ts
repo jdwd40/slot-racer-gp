@@ -36,16 +36,32 @@ export function routeChipId(r: { stay: boolean; override: boolean }): string {
  * dropped, so the text is still in the DOM. The keyboard-only chip never shows with touch, so it does not count there.
  */
 export function capChips(chips: string[], cap: number, touch: boolean): string[] {
-  const counts = (c: string): boolean => !(touch && c.includes('kbd-only'));
-  const total = chips.filter(counts).length;
+  // counted in a plain loop: the usual case (everything fits) runs every frame and allocates nothing (#187)
+  let total = 0;
+  for (let i = 0; i < chips.length; i++) if (!(touch && chips[i].includes('kbd-only'))) total++;
   if (total <= cap) return chips;
+  const counts = (c: string): boolean => !(touch && c.includes('kbd-only'));
   let seen = 0;
   const out = chips.map((c) => (!counts(c) || ++seen < cap ? c : c.replace('<span class="chip', '<span hidden class="chip')));
   out.push(`<span class="chip extra">${t('hud.moreChips', { n: total - cap + 1 })}</span>`);
   return out;
 }
+const SPEC_STEP = ['s-prev', 's-next'] as const;
+/** A due-lap suffix for a chip (' · due this lap', ...), or '' (#187: plain functions, not closures made every frame). */
+const dueChip = (race: Race, p: Car, lap: number): string => { const d = race.dueState(p, lap); return d === 'none' ? '' : ` · ${t(`hud.dueChip.${d}`)}`; };
+const dueText = (race: Race, p: Car, lap: number): string => { const d = race.dueState(p, lap); return d === 'none' ? '' : t(`hud.due.${d}`); };
 const QUEUE_CHIP = { queued: 'hud.qQueued', bay: 'hud.qBay', exit: 'hud.qExit' } as const;
-const hex = (c: number): string => '#' + c.toString(16).padStart(6, '0');
+/** CSS colour of a car colour, cached (#187): the standings and the minimap ask for the same few colours every frame */
+const hexCache = new Map<number, string>();
+const hex = (c: number): string => { let h = hexCache.get(c); if (h === undefined) { h = '#' + c.toString(16).padStart(6, '0'); hexCache.set(c, h); } return h; };
+/**
+ * The minimap's car layer is redrawn at about 20 Hz (#187), not every frame: a redraw is due once this long has passed (less a
+ * few ms, so 60, 120 and 144 Hz displays all land on every 3rd, 6th or 7th frame). A new race, a phase change (the start), a
+ * new local or watched car, a rebuild (track, resize, layout, pixel ratio) and the first frame after the HUD shows again redraw
+ * at once.
+ */
+export const MINI_DT = 1 / 20;
+const MINI_SLACK = 0.004;
 const VIEW_ICON = '<svg width="16" height="16" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="2"><path d="M1 5V1h4M11 1h4v4M15 11v4h-4M5 15H1v-4"/></svg>';
 const PAUSE_ICON = '<svg width="14" height="14" viewBox="0 0 14 14" fill="currentColor"><rect x="2" y="1" width="3.5" height="12" rx="1"/><rect x="8.5" y="1" width="3.5" height="12" rx="1"/></svg>';
 
@@ -68,6 +84,15 @@ export class Hud {
   /** laps of fuel left (#87): one estimator per race and local car, and the steadied figure it shows */
   fuelEst = new FuelLapsEstimator(); fuelFig = new SteadyFigure();
   fuelFor: { race: Race | null; id: DriverId | null } = { race: null, id: null };
+  /** seconds since the minimap's cars were last drawn (Infinity: redraw at the next visible frame), and what they were drawn for */
+  miniAge = Infinity;
+  miniFor: { race: Race | null; phase: string; me: DriverId | null; watch: DriverId | null } = { race: null, phase: '', me: null, watch: null };
+  /** how many times the minimap's cars have been drawn (diagnostics and tests) */
+  miniDraws = 0;
+  /** the extras handed to frame() by main.ts, refilled every frame by extras() (#187) */
+  private readonly extra: HudExtra = { mode: 'race', pbMs: 0, round: '', me: SOLO_ID, doneT: null, spec: null };
+  /** the chip list update() fills (#187: reused, not a new array every frame) */
+  private readonly chips: string[] = [];
 
   constructor(parent: HTMLElement) {
     this.root = document.createElement('div');
@@ -181,6 +206,7 @@ export class Hud {
     for (let s = 0; s <= T.L; s += 0.8) this.miniPts.push(this.mp(T.center(s)));
     for (let s = T.PIT_IN0; s <= T.PIT_OUT1; s += 0.5) this.miniPit.push(this.mp(T.point(s, T.pitD(s))));
     this.drawMiniStatic();
+    this.miniAge = Infinity;
   }
 
   mp(p: { x: number; y: number }): { x: number; y: number } { return { x: this.mOx + p.x * this.mScale, y: this.mOy - p.y * this.mScale }; }
@@ -223,7 +249,14 @@ export class Hud {
   frame(shown: boolean, race: Race, dt: number, time: number, x?: HudExtra): void {
     const display = shown ? '' : 'none';
     if (this.root.style.display !== display) this.root.style.display = display;
-    if (shown) this.update(race, dt, time, x); else this.tickToast(dt);
+    if (shown) this.update(race, dt, time, x); else { this.tickToast(dt); this.miniAge = Infinity; }
+  }
+
+  /** frame()'s extras in one reused object (#187): main.ts fills it every frame instead of making a new one. */
+  extras(mode: HudExtra['mode'], me: DriverId, pbMs: number, doneT: number | null, spec: SpecView | null, round: string): HudExtra {
+    const x = this.extra;
+    x.mode = mode; x.me = me; x.pbMs = pbMs; x.doneT = doneT; x.spec = spec; x.round = round;
+    return x;
   }
 
   tickToast(dt: number): void {
@@ -247,7 +280,7 @@ export class Hud {
     this.set('h-spec-lost', v.lost ? t('net.lostContact') : '');
     const whole = String(v.whole || !tg);
     if (this.el['s-whole'].getAttribute('aria-pressed') !== whole) this.el['s-whole'].setAttribute('aria-pressed', whole);
-    for (const id of ['s-prev', 's-next']) { const b = this.el[id] as HTMLButtonElement; if (b.disabled === !!tg) b.disabled = !tg; }
+    for (const id of SPEC_STEP) { const b = this.el[id] as HTMLButtonElement; if (b.disabled === !!tg) b.disabled = !tg; }
     if (this.el['s-skip'].hidden === v.skip) this.el['s-skip'].hidden = !v.skip;
     if (this.el['s-leave'].hidden === v.leave) this.el['s-leave'].hidden = !v.leave;
   }
@@ -275,7 +308,12 @@ export class Hud {
       this.set('h-bestlbl', t('hud.best'));
       this.el['h-stand'].style.display = '';
     }
-    const stand = order.map((c, i) => `<div class="${c === p ? 'me' : ''}${c.id === watch ? ' watch' : ''}"><b>${i + 1}</b><i style="background:${hex(c.color)}"></i><span class="nm">${escHtml(carLabel(c, p.id))}</span>${flags(c)}${c.mode === 'service' || c.mode === 'bayIn' ? ' ⛽' : ''}${c.status === 'finished' ? ' 🏁' : ''}</div>`).join('');
+    // built in one string, with no array of rows in between (#187)
+    let stand = '';
+    for (let i = 0; i < order.length; i++) {
+      const c = order[i];
+      stand += `<div class="${c === p ? 'me' : ''}${c.id === watch ? ' watch' : ''}"><b>${i + 1}</b><i style="background:${hex(c.color)}"></i><span class="nm">${escHtml(carLabel(c, p.id))}</span>${flags(c)}${c.mode === 'service' || c.mode === 'bayIn' ? ' ⛽' : ''}${c.status === 'finished' ? ' 🏁' : ''}</div>`;
+    }
     this.set('h-stand', stand, true);
     if (!practice) {
       // the personal clock stops when the driver's own race does (#135): the flag, or the DQ / DNF the page saw (doneT)
@@ -292,7 +330,9 @@ export class Hud {
     this.set('h-fuelpct', `${Math.round(p.fuel * 100)}%`);
     this.fuelLaps(race, p, practice);
 
-    const chips: string[] = [];
+    // one list, emptied and refilled each frame (#187)
+    const chips = this.chips;
+    chips.length = 0;
     if (low && !p.finished) chips.push(`<span class="chip red blink">⚠ ${t('hud.lowFuel')}</span>`);
     if (practice && p.crossed >= 1 && !p.lapValid) chips.push(`<span class="chip org">✕ ${t('hud.lapInvalid')}</span>`);
     // service: each reason on its own chip, so requested, deferred, due, overdue and the breach never blur together
@@ -304,12 +344,10 @@ export class Hud {
     // stopped on track (#69): the server's (or the local race's) count, shown as words and a number, ahead of everything
     const stall = stallLeft(p);
     if (stall) chips.unshift(`<span class="chip red blink stall" data-n="${stall}">⚠ ${t('hud.stallChip', { n: stall })}</span>`);
-    const dueChip = (lap: number): string => { const d = race.dueState(p, lap); return d === 'none' ? '' : ` · ${t(`hud.dueChip.${d}`)}`; };
-    const dueText = (lap: number): string => { const d = race.dueState(p, lap); return d === 'none' ? '' : t(`hud.due.${d}`); };
-    if (p.sgOwed > 0 && !p.finished) chips.push(`<span class="chip red ${p.svcBreach ? '' : 'blink'}">■ ${t('hud.sgChip')}${dueChip(p.sgDue)}</span>`);
+    if (p.sgOwed > 0 && !p.finished) chips.push(`<span class="chip red ${p.svcBreach ? '' : 'blink'}">■ ${t('hud.sgChip')}${dueChip(race, p, p.sgDue)}</span>`);
     const box = live ? boxAdvisory(race, p) : '';
     if (box) chips.push(box);
-    if (p.fuelDue > 0 && !p.finished) chips.push(`<span class="chip org">⛽ ${t('hud.fuelChip')}${dueChip(p.fuelDue)}</span>`);
+    if (p.fuelDue > 0 && !p.finished) chips.push(`<span class="chip org">⛽ ${t('hud.fuelChip')}${dueChip(race, p, p.fuelDue)}</span>`);
     if (p.fuelReq && !p.finished) chips.push(`<span class="chip cyan">⛽ ${t('hud.fuelReq')}</span>`);
     // automatic stop-and-go: what the car is doing for the driver (the simulation decides; the HUD only reads it)
     // fuel visits drive themselves in practice too (no deadlines there, but the same bay stop)
@@ -361,7 +399,7 @@ export class Hud {
       if (p.mode === 'pitlane') st = wait === 'bay' ? `<b class="org">${t('hud.qBayLine')}</b>` : wait === 'queued' || sgp === 'queued' ? `<b class="org">${t('hud.sgL.queued')}</b>` : `<b class="red">${t('hud.sgBox')}</b>`;
       else {
         const lead = sgp === 'entry' ? 'hud.sgL.entry' : sgp === 'queued' ? 'hud.sgL.queued' : sgp === 'deferred' ? 'hud.sgL.deferred' : 'hud.sgOwed';
-        st = `<b class="${sgp === 'deferred' ? 'yel' : 'red'}">${t(lead)}</b> · ${t('hud.sgDetail', { n: Math.round(p.sgOwed), due: sgp === 'deferred' ? '' : dueText(p.sgDue) }).replace(/ · $/, '')}`;
+        st = `<b class="${sgp === 'deferred' ? 'yel' : 'red'}">${t(lead)}</b> · ${t('hud.sgDetail', { n: Math.round(p.sgOwed), due: sgp === 'deferred' ? '' : dueText(race, p, p.sgDue) }).replace(/ · $/, '')}`;
         if (!held && sgp !== 'entry' && race.boxBusy(p)) st += ` · <small>${t(race.deferBlock(p) === null ? 'hud.boxBusy' : 'hud.boxBusyFinal')}</small>`;
       }
     } else if (wait && wait !== 'exit' && p.mode !== 'service') {
@@ -385,7 +423,7 @@ export class Hud {
     } else if (wait === 'exit') {
       st = `<b class="org">${t('hud.qExitLine')}</b>`;
     } else if (p.fuelDue > 0 && !p.finished && !held) {
-      st = `<b class="org">${t('hud.fuelDueOwed')}</b>${dueText(p.fuelDue) ? ` · ${dueText(p.fuelDue)}` : ''}`;
+      st = `<b class="org">${t('hud.fuelDueOwed')}</b>${dueText(race, p, p.fuelDue) ? ` · ${dueText(race, p, p.fuelDue)}` : ''}`;
     } else if (p.mode === 'pitlane' && T.gapS(race.s(p), T.BAYS[3] + T.BAY_HALF) > 0 && !p.finished) {
       st = t('hud.stopBay', { b });
     } else if (live && p.svcBreach) {
@@ -401,7 +439,14 @@ export class Hud {
     for (let i = 0; i < 5; i++) (kids[i] as HTMLElement).className = i < n ? 'on' : '';
 
     this.tickToast(dt);
-    this.drawMini(race, time, p.id, watch);
+    // about 20 Hz (#187), at once for anything that changes what the map shows rather than where the cars are
+    const mf = this.miniFor;
+    this.miniAge += dt;
+    if (this.miniAge >= MINI_DT - MINI_SLACK || mf.race !== race || mf.phase !== race.phase || mf.me !== p.id || mf.watch !== watch) {
+      mf.race = race; mf.phase = race.phase; mf.me = p.id; mf.watch = watch;
+      this.miniAge = 0;
+      this.drawMini(race, time, p.id, watch);
+    }
   }
 
   /**
@@ -489,23 +534,28 @@ export class Hud {
     g.drawImage(this.miniBg, 0, 0);
     g.restore();
     g.lineJoin = 'round'; g.lineCap = 'round';
-    // the local driver's dot is drawn last, on top
-    const cars = [...race.cars].sort((a, b) => (a.id === me ? 1 : 0) - (b.id === me ? 1 : 0));
-    for (const c of cars) {
-      if (c.mode === 'tow') continue;
-      const p = this.mp({ x: c.x, y: c.y });
-      // the watched car (#135): a cyan ring, so the camera's subject can be found on the map; the player's own dot stays as it is
-      if (c.id === watch && c.id !== me) {
-        g.strokeStyle = 'rgba(34,211,238,0.95)'; g.lineWidth = 2; g.beginPath(); g.arc(p.x, p.y, 8.5, 0, Math.PI * 2); g.stroke();
-      }
-      if (c.id === me) {
-        const pulse = 7 + Math.sin(time * 6) * 2;
-        g.strokeStyle = 'rgba(255,224,102,0.9)'; g.lineWidth = 2; g.beginPath(); g.arc(p.x, p.y, pulse + 2, 0, Math.PI * 2); g.stroke();
-        g.fillStyle = hex(c.color); g.strokeStyle = '#fff'; g.lineWidth = 2;
-        g.beginPath(); g.arc(p.x, p.y, 5.5, 0, Math.PI * 2); g.fill(); g.stroke();
-      } else {
-        g.fillStyle = hex(c.color); g.strokeStyle = '#0b0d10'; g.lineWidth = 1.5;
-        g.beginPath(); g.arc(p.x, p.y, 4, 0, Math.PI * 2); g.fill(); g.stroke();
+    this.miniDraws++;
+    // the other cars in grid order, then the local driver's dot last, on top: two passes, no sorted copy (#187)
+    const cars = race.cars;
+    for (let pass = 0; pass < 2; pass++) {
+      for (let i = 0; i < cars.length; i++) {
+        const c = cars[i];
+        if ((c.id === me) !== (pass === 1) || c.mode === 'tow') continue;
+        // this.mp(), inline: no point object per car
+        const px = this.mOx + c.x * this.mScale, py = this.mOy - c.y * this.mScale;
+        // the watched car (#135): a cyan ring, so the camera's subject can be found on the map; the player's own dot stays as it is
+        if (c.id === watch && c.id !== me) {
+          g.strokeStyle = 'rgba(34,211,238,0.95)'; g.lineWidth = 2; g.beginPath(); g.arc(px, py, 8.5, 0, Math.PI * 2); g.stroke();
+        }
+        if (c.id === me) {
+          const pulse = 7 + Math.sin(time * 6) * 2;
+          g.strokeStyle = 'rgba(255,224,102,0.9)'; g.lineWidth = 2; g.beginPath(); g.arc(px, py, pulse + 2, 0, Math.PI * 2); g.stroke();
+          g.fillStyle = hex(c.color); g.strokeStyle = '#fff'; g.lineWidth = 2;
+          g.beginPath(); g.arc(px, py, 5.5, 0, Math.PI * 2); g.fill(); g.stroke();
+        } else {
+          g.fillStyle = hex(c.color); g.strokeStyle = '#0b0d10'; g.lineWidth = 1.5;
+          g.beginPath(); g.arc(px, py, 4, 0, Math.PI * 2); g.fill(); g.stroke();
+        }
       }
     }
   }

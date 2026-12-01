@@ -110,12 +110,14 @@ export function controlsMoved(a: { w: number; h: number }, b: { w: number; h: nu
  * so a resize that arrives in many small steps is still measured in total, not frame by frame.
  */
 export class ControlsAnchor {
-  constructor(private at: { w: number; h: number }) {}
+  /** its own copy (#187): the caller may reuse the object it passes to update() every frame */
+  private readonly at: { w: number; h: number };
+  constructor(at: { w: number; h: number }) { this.at = { w: at.w, h: at.h }; }
 
   /** True when the controls have moved from under whatever is in use; the anchor then moves to `next`. With nothing in use it just follows. */
   update(next: { w: number; h: number }, inUse: boolean): boolean {
     const moved = inUse && controlsMoved(this.at, next);
-    if (moved || !inUse) this.at = next;
+    if (moved || !inUse) { this.at.w = next.w; this.at.h = next.h; }
     return moved;
   }
 }
