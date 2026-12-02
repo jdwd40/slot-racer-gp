@@ -11,6 +11,7 @@ import type { BayPaint } from './bays';
 import { buildWorld, disposeWorld, arrowGeometry, type World } from './world';
 import { Y0, disposeObject } from './gfx';
 import { makeCar, makeGhostCar, makePlayerMarker, dimCar, type CarVisual } from './carModel';
+import { warmShaders, type WarmStats } from './shaderWarm';
 import { presetFor, type PresetId } from './graphics';
 
 /** The renderer could not be created (no WebGL): main.ts shows the readable message it showed before the split. */
@@ -52,6 +53,9 @@ export class View3D {
   readonly ghostCar = makeGhostCar();
   /** MSAA, fixed for the life of this renderer: main.ts builds a new view when the preset wants otherwise (#196) */
   readonly antialias: boolean;
+  /** the last shader warm-up (#197, diagnostics) and the extent of the world it covers, measured once per circuit */
+  private readonly warm: WarmStats = { syncMs: 0, readyMs: null, runs: 0 };
+  private warmBounds: THREE.Box3 | null = null;
 
   /**
    * Throws NoWebglError when WebGL cannot initialise. The canvas goes first in `app`, under the HUD and menus. `preset` picks
@@ -115,6 +119,7 @@ export class View3D {
   /** The circuit changed (T.setTrack): rebuild the world and the pit arrow, hide the lane arrow. */
   setTrack(): void {
     disposeWorld(this.world);
+    this.warmBounds = null;
     this.world = buildWorld();
     this.scene.add(this.world.root);
     this.pitArrow.geometry.dispose();
@@ -125,11 +130,29 @@ export class View3D {
   /** A new race: the lane arrow is drawn afresh for it. */
   resetArrows(): void { this.laneArrow.visible = false; this.laneS0 = NaN; }
 
-  /** One car model per car of `race`, the local driver's marked; the bays are painted from `bays`. */
+  /**
+   * One car model per car of `race`, the local driver's marked; the bays are painted from `bays`. Every race start (and a new
+   * view, #196's MSAA rebuild included) comes through here, so the shaders are warmed up now, during the countdown (#197).
+   */
   rebuildCars(race: Race, isMe: (c: Car) => boolean, bays: BayPaint[]): void {
     for (const v of this.visuals) { disposeObject(v.group); v.group.removeFromParent(); }
     this.visuals = race.cars.map((c) => { const v = makeCar(c.color, c.num, isMe(c)); this.scene.add(v.group); return v; });
     this.world.paintBays(bays);
+    this.warmUp();
+  }
+
+  /**
+   * Compile every program a race can use before it needs it (#197, src/shaderWarm.ts): the hidden arrows, glows and marker,
+   * a held driver's see-through car, and the shadow depth variants of everything that casts a shadow.
+   */
+  warmUp(): Promise<void> {
+    this.warmBounds ??= new THREE.Box3().setFromObject(this.world.root);
+    const car = this.visuals.find((v) => !v.dimmed);
+    return warmShaders({
+      renderer: this.renderer, scene: this.scene, camera: this.camera, sun: this.sun, bounds: this.warmBounds,
+      stand: [{ mesh: this.laneArrow, geometry: this.pitArrow.geometry }],
+      variants: car ? [{ root: car.group, on: () => dimCar(car, true), off: () => dimCar(car, false) }] : [],
+    }, this.warm);
   }
 
   /** Size the drawing buffer to the game's box and pixel ratio, and turn the shadows on or off, for `preset`. */
@@ -138,7 +161,8 @@ export class View3D {
     this.camera.updateProjectionMatrix();
     this.renderer.setPixelRatio(pixelRatio);
     this.renderer.setSize(size.w, size.h, false);
-    this.setShadows(presetFor(preset).shadows);
+    // a preset change that turns the shadows on or off changes the lit programs: warmed again at once (#197)
+    if (this.setShadows(presetFor(preset).shadows)) void this.warmUp();
   }
 
   /**
@@ -146,12 +170,13 @@ export class View3D {
    * without (or with) shadow sampling; shadowMap.enabled skips the shadow pass. Off frees the 2048² shadow map's GPU target,
    * and three.js makes a fresh one at the next shadowed frame, so switching presets back and forth leaks nothing.
    */
-  private setShadows(on: boolean): void {
+  private setShadows(on: boolean): boolean {
     const sun = this.sun;
-    if (this.renderer.shadowMap.enabled === on && sun.castShadow === on) return;
+    if (this.renderer.shadowMap.enabled === on && sun.castShadow === on) return false;
     this.renderer.shadowMap.enabled = on;
     sun.castShadow = on;
     if (!on && sun.shadow.map) { sun.shadow.map.dispose(); sun.shadow.map = null; }
+    return true;
   }
 
   /** Place the camera over `target` (world x/z) showing `span` of world height; shadows follow the view. */
@@ -299,13 +324,14 @@ export class View3D {
   }
 
   /** diagnostics (__game.info) */
-  info(): { calls: number; tris: number; objects: number; frames: number; geometries: number; textures: number; antialias: boolean; shadows: boolean; castShadow: boolean; shadowMap: [number, number] | null } {
+  info(): { calls: number; tris: number; objects: number; frames: number; geometries: number; textures: number; antialias: boolean; shadows: boolean; castShadow: boolean; shadowMap: [number, number] | null; programs: number; warm: WarmStats } {
     const i = this.renderer.info;
     // what the renderer reports (#167): the context's real MSAA and the size of the shadow map it actually holds, if any
     const map = this.sun.shadow.map;
     return {
       calls: i.render.calls, tris: i.render.triangles, objects: this.world.root.children.length, frames: i.render.frame, geometries: i.memory.geometries, textures: i.memory.textures,
       antialias: this.renderer.getContext().getContextAttributes()?.antialias ?? false, shadows: this.renderer.shadowMap.enabled, castShadow: this.sun.castShadow, shadowMap: map ? [map.width, map.height] : null,
+      programs: i.programs?.length ?? 0, warm: { ...this.warm },
     };
   }
 }
