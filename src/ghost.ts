@@ -66,7 +66,7 @@ export class GhostPlayer {
   launch(raceTime: number): void { this.t0 = raceTime; this.i = 0; }
   get running(): boolean { return this.data !== null && this.t0 >= 0; }
 
-  update(raceTime: number, dt: number): void {
+  update(raceTime: number): void {
     if (!this.visual) return;
     const g = this.visual.group;
     if (!this.data || this.t0 < 0 || !this.shown) { g.visible = false; return; }
@@ -86,7 +86,5 @@ export class GhostPlayer {
     g.visible = true;
     g.position.set(p.x, p.z, -p.y);
     g.rotation.set(T.rollAt(sPos), p.h + yaw, Math.atan(T.slopeZ(sPos)), 'YXZ');
-    const v = f < 1 && tb > ta ? (s[b + 1] - s[a + 1]) / (tb - ta) : 0;
-    for (const w of this.visual.wheels) w.rotation.z -= (v * dt) / 0.12;
   }
 }

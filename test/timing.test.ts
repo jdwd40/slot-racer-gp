@@ -538,7 +538,7 @@ describe('practice ghosts and saves', () => {
     expect(path.length).toBeGreaterThan(300);
     // from the second sample on: the t=0 sample is taken just past the line, so it reads up to one step ahead
     for (const want of path.filter((p) => p.t >= 1 / R.GHOST_HZ)) {
-      player.update(100 + want.t, 0);
+      player.update(100 + want.t);
       const at = player.visual!.group.position;
       expect(Math.hypot(at.x - want.x, -at.z - want.y)).toBeLessThan(0.03);
     }
@@ -553,7 +553,7 @@ describe('practice ghosts and saves', () => {
     expect(g).toEqual(old);
     const player = new GhostPlayer(); player.attach(makeGhostCar());
     player.setData(g); player.launch(50);
-    player.update(50 + (0.051 + 0.117) / 2, 0);
+    player.update(50 + (0.051 + 0.117) / 2);
     const want = T.point3(T.FINISH_S + 1.7, 1.2);
     expect(player.visual!.group.visible).toBe(true);
     expect(player.visual!.group.position.x).toBeCloseTo(want.x, 3);

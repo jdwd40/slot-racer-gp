@@ -93,7 +93,9 @@ export class View3D {
     this.camera = new THREE.PerspectiveCamera(38, size.w / size.h, 0.5, 600);
     scene.add(new THREE.HemisphereLight(0xe8f2ff, 0x4d6b3a, 0.7));
     const sun = this.sun;
-    sun.shadow.mapSize.set(2048, 2048);
+    // a touch screen (phones, tablets) gets a quarter of the shadow map's texels to fill every frame (#198)
+    const coarse = typeof matchMedia === 'function' && matchMedia('(pointer: coarse)').matches;
+    sun.shadow.mapSize.setScalar(coarse ? 1024 : 2048);
     sun.shadow.bias = -0.0004;
     sun.shadow.normalBias = 0.02;
     scene.add(sun, sun.target);
@@ -167,8 +169,9 @@ export class View3D {
 
   /**
    * The sun's shadow pass on or off (#167). castShadow changes the lights' state, so three.js recompiles the lit materials
-   * without (or with) shadow sampling; shadowMap.enabled skips the shadow pass. Off frees the 2048² shadow map's GPU target,
-   * and three.js makes a fresh one at the next shadowed frame, so switching presets back and forth leaks nothing.
+   * without (or with) shadow sampling; shadowMap.enabled skips the shadow pass. Off frees the shadow map's GPU target (2048²,
+   * 1024² on a touch screen), and three.js makes a fresh one at the next shadowed frame, so switching presets back and forth
+   * leaks nothing.
    */
   private setShadows(on: boolean): boolean {
     const sun = this.sun;
@@ -219,8 +222,6 @@ export class View3D {
         v.body.rotation.x = c.wobble * Math.sin(time * 31 + i) * 0.12;
         v.body.rotation.z = -Math.min(0.06, c.v * 0.004) * (c.throttle - c.brake * 0.6);
       }
-      const wheels = v.wheels;
-      for (let k = 0; k < wheels.length; k++) wheels[k].rotation.z -= (c.v * dt) / 0.12;
       const blink = c.mode === 'tow' ? Math.floor(time * 8) % 2 === 0 && c.towT < 0.9 : c.recoverT > 0 ? Math.floor(time * 12) % 2 === 0 : true;
       v.group.visible = blink;
       // held for an away driver (#74, Car.away from the server's snapshot): out of traffic, so drawn see-through on every client

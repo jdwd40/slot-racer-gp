@@ -1,18 +1,20 @@
 import * as THREE from 'three';
-import { mergeSimple } from './gfx';
+import { mergeSimple, simpleGeometry } from './gfx';
 
-function std(color: number, rough = 0.5, metal = 0, extra: THREE.MeshStandardMaterialParameters = {}): THREE.MeshStandardMaterial {
-  return new THREE.MeshStandardMaterial({ color, roughness: rough, metalness: metal, ...extra });
-}
-
-export interface CarVisual { group: THREE.Group; body: THREE.Group; wheels: THREE.Mesh[]; dimmed?: boolean; }
+/**
+ * A car is two meshes sharing one material (#198): the body, which rolls and tumbles on its own, and the four wheels. Every
+ * part is merged into them and picks its paint, roughness, metalness and glow from a small per-car atlas, so a car costs two
+ * draws (and two shadow draws) instead of twenty-one. The wheels are plain cylinders, so spinning them never showed: they no
+ * longer turn.
+ */
+export interface CarVisual { group: THREE.Group; body: THREE.Group; dimmed?: boolean; }
 
 /** Opacity of a car drawn as held (#74): clearly there, clearly not racing, like the personal-best ghost (0.42) but firmer. */
 export const HELD_OPACITY = 0.45;
 
 /**
  * Draw a car dimmed (translucent) or normally. Used for a car the server holds for an away driver (#74): it is out of traffic
- * and the others drive through its spot, so it must read as not solid. Each car has its own materials (makeCar), so this never
+ * and the others drive through its spot, so it must read as not solid. Each car has its own material (makeCar), so this never
  * touches another car; the original transparency is kept on the material and restored exactly. Only a change does any work.
  */
 export function dimCar(v: CarVisual, on: boolean): void {
@@ -37,13 +39,71 @@ export function dimCar(v: CarVisual, on: boolean): void {
   });
 }
 
+/** One surface of the car: colour, roughness, metalness and optional glow (colour and intensity), as the separate materials had. */
+interface Surface { color: number; rough: number; metal: number; glow?: [number, number]; }
+
+// the atlas: the number roundel on the left 64x64, one 16 px cell per surface on the right (4x4)
+const AW = 128, AH = 64, CELL = 16;
+const cellUv = (i: number): [number, number] => [(64 + (i % 4) * CELL + CELL / 2) / AW, 1 - (Math.floor(i / 4) * CELL + CELL / 2) / AH];
+
 /** Slot car facing +X, ~1.4 long, 0.6 wide. */
 export function makeCar(color: number, num: number, isPlayer: boolean): CarVisual {
   const group = new THREE.Group();
   const body = new THREE.Group();
   group.add(body);
-  const paint = std(color, 0.28, 0.35, { envMapIntensity: 1.2 });
-  const dark = std(0x16181c, 0.5, 0.3);
+  const surfaces: Surface[] = [
+    { color, rough: 0.28, metal: 0.35 }, // 0 paint
+    { color: 0x16181c, rough: 0.5, metal: 0.3 }, // 1 dark
+    { color: 0x0e1626, rough: 0.08, metal: 0.6 }, // 2 canopy glass
+    { color: isPlayer ? 0xffffff : 0xf2f2f2, rough: 0.3, metal: 0 }, // 3 helmet
+    { color: 0xffffff, rough: 0.35, metal: 0 }, // 4 stripes
+    { color: 0xfff6c8, rough: 0.2, metal: 0, glow: [0xfff2b0, 0.6] }, // 5 headlights
+    { color: 0xff2020, rough: 0.3, metal: 0, glow: [0xff0000, 0.5] }, // 6 tail lights
+    { color: 0x101010, rough: 0.85, metal: 0 }, // 7 tyre rubber
+    { color: 0xd0d4da, rough: 0.25, metal: 0.9 }, // 8 hubs
+  ];
+  const PAINT = 0, DARK = 1, GLASS = 2, HELMET = 3, STRIPE = 4, HEAD = 5, TAIL = 6, RUBBER = 7, HUB = 8, ROUNDEL = -1;
+  const hex = (c: number): string => `#${c.toString(16).padStart(6, '0')}`;
+  // colour (sRGB), roughness in G and metalness in B (linear data), glow (sRGB, intensity folded in)
+  const atlas = (paint: (g: CanvasRenderingContext2D) => void, colorSpace: THREE.ColorSpace): THREE.CanvasTexture => {
+    const c = document.createElement('canvas'); c.width = AW; c.height = AH;
+    paint(c.getContext('2d')!);
+    const t = new THREE.CanvasTexture(c); t.colorSpace = colorSpace;
+    return t;
+  };
+  const cells = (g: CanvasRenderingContext2D, style: (s: Surface) => string): void => {
+    surfaces.forEach((s, i) => { g.fillStyle = style(s); g.fillRect(64 + (i % 4) * CELL, Math.floor(i / 4) * CELL, CELL, CELL); });
+  };
+  const rm = (rough: number, metal: number): string => `rgb(0,${Math.round(rough * 255)},${Math.round(metal * 255)})`;
+  const map = atlas((g) => {
+    // the roundel: white disc and number, on the paint it sits on (it was a transparent decal on the car's paint before)
+    g.fillStyle = hex(color); g.fillRect(0, 0, 64, 64);
+    g.fillStyle = '#fff'; g.beginPath(); g.arc(32, 32, 30, 0, Math.PI * 2); g.fill();
+    g.fillStyle = '#111'; g.font = 'bold 40px Arial, sans-serif'; g.textAlign = 'center'; g.textBaseline = 'middle'; g.fillText(String(num), 32, 34);
+    cells(g, (s) => hex(s.color));
+  }, THREE.SRGBColorSpace);
+  const rough = atlas((g) => { g.fillStyle = rm(0.4, 0); g.fillRect(0, 0, AW, AH); cells(g, (s) => rm(s.rough, s.metal)); }, THREE.NoColorSpace);
+  const glow = atlas((g) => {
+    g.fillStyle = '#000'; g.fillRect(0, 0, AW, AH);
+    cells(g, (s) => (s.glow ? `#${new THREE.Color(s.glow[0]).multiplyScalar(s.glow[1]).getHexString()}` : '#000'));
+  }, THREE.SRGBColorSpace);
+  const mat = new THREE.MeshStandardMaterial({
+    map, roughnessMap: rough, metalnessMap: rough, emissiveMap: glow, emissive: 0xffffff, roughness: 1, metalness: 1, envMapIntensity: 1.2,
+  });
+
+  /** a part placed (scale, then position) in its mesh's space, its surface's cell (or the roundel) as its texture coordinates */
+  const part = (out: THREE.BufferGeometry[], geo: THREE.BufferGeometry, surface: number, at: [number, number, number], scale?: [number, number, number]): void => {
+    const g = simpleGeometry(geo);
+    if (scale) g.scale(...scale);
+    g.translate(...at);
+    const uv = g.getAttribute('uv') as THREE.BufferAttribute;
+    for (let i = 0; i < uv.count; i++) {
+      if (surface === ROUNDEL) uv.setXY(i, uv.getX(i) * 0.5, uv.getY(i));
+      else uv.setXY(i, ...cellUv(surface));
+    }
+    out.push(g);
+  };
+  const bodyParts: THREE.BufferGeometry[] = [], wheelParts: THREE.BufferGeometry[] = [];
 
   // chassis outline (x forward, y lateral)
   const half: [number, number][] = [[0.7, 0.1], [0.62, 0.2], [0.5, 0.25], [0.3, 0.26], [0.16, 0.21], [-0.2, 0.22], [-0.32, 0.28], [-0.62, 0.28], [-0.7, 0.22]];
@@ -54,64 +114,49 @@ export function makeCar(color: number, num: number, isPlayer: boolean): CarVisua
   shp.closePath();
   const cg = new THREE.ExtrudeGeometry(shp, { depth: 0.08, bevelEnabled: true, bevelThickness: 0.04, bevelSize: 0.03, bevelSegments: 3 });
   cg.rotateX(-Math.PI / 2);
-  const chassis = new THREE.Mesh(cg, paint); chassis.position.y = 0.06; chassis.castShadow = true; body.add(chassis);
-
+  part(bodyParts, cg, PAINT, [0, 0.06, 0]);
   // engine cover / sidepods hump
-  const hump = new THREE.Mesh(new THREE.SphereGeometry(1, 20, 12), paint);
-  hump.scale.set(0.42, 0.1, 0.19); hump.position.set(-0.18, 0.19, 0); hump.castShadow = true; body.add(hump);
+  part(bodyParts, new THREE.SphereGeometry(1, 20, 12), PAINT, [-0.18, 0.19, 0], [0.42, 0.1, 0.19]);
   // canopy
-  const glass = std(0x0e1626, 0.08, 0.6, { envMapIntensity: 1.5 });
-  const can = new THREE.Mesh(new THREE.SphereGeometry(1, 18, 10, 0, Math.PI * 2, 0, Math.PI / 2), glass);
-  can.scale.set(0.24, 0.11, 0.14); can.position.set(0.08, 0.2, 0); body.add(can);
+  part(bodyParts, new THREE.SphereGeometry(1, 18, 10, 0, Math.PI * 2, 0, Math.PI / 2), GLASS, [0.08, 0.2, 0], [0.24, 0.11, 0.14]);
   // helmet
-  const helmet = new THREE.Mesh(new THREE.SphereGeometry(0.055, 12, 8), std(isPlayer ? 0xffffff : 0xf2f2f2, 0.3));
-  helmet.position.set(-0.02, 0.27, 0); body.add(helmet);
+  part(bodyParts, new THREE.SphereGeometry(0.055, 12, 8), HELMET, [-0.02, 0.27, 0]);
   // stripes
-  const stripeM = std(0xffffff, 0.35);
-  const s1 = new THREE.Mesh(new THREE.BoxGeometry(0.42, 0.006, 0.05), stripeM); s1.position.set(0.47, 0.185, 0); body.add(s1);
-  const s2 = new THREE.Mesh(new THREE.BoxGeometry(0.3, 0.006, 0.05), stripeM); s2.position.set(-0.52, 0.185, 0); body.add(s2);
-  // number roundel
-  const nc = document.createElement('canvas'); nc.width = nc.height = 64;
-  const g = nc.getContext('2d')!;
-  g.fillStyle = '#fff'; g.beginPath(); g.arc(32, 32, 30, 0, Math.PI * 2); g.fill();
-  g.fillStyle = '#111'; g.font = 'bold 40px Arial, sans-serif'; g.textAlign = 'center'; g.textBaseline = 'middle'; g.fillText(String(num), 32, 34);
-  const nt = new THREE.CanvasTexture(nc); nt.colorSpace = THREE.SRGBColorSpace;
-  const rg = new THREE.CircleGeometry(0.085, 20); rg.rotateX(-Math.PI / 2); rg.rotateY(-Math.PI / 2);
+  part(bodyParts, new THREE.BoxGeometry(0.42, 0.006, 0.05), STRIPE, [0.47, 0.185, 0]);
+  part(bodyParts, new THREE.BoxGeometry(0.3, 0.006, 0.05), STRIPE, [-0.52, 0.185, 0]);
+  // number roundels
   for (const side of [-1, 1]) {
-    const r = new THREE.Mesh(rg, new THREE.MeshStandardMaterial({ map: nt, roughness: 0.4, transparent: true }));
-    r.position.set(-0.38, 0.188, side * 0.15); body.add(r);
+    const rg = new THREE.CircleGeometry(0.085, 20); rg.rotateX(-Math.PI / 2); rg.rotateY(-Math.PI / 2);
+    part(bodyParts, rg, ROUNDEL, [-0.38, 0.188, side * 0.15]);
   }
   // rear wing
-  const wing = new THREE.Mesh(new THREE.BoxGeometry(0.14, 0.025, 0.62), paint); wing.position.set(-0.62, 0.32, 0); wing.castShadow = true; body.add(wing);
-  for (const z of [-0.31, 0.31]) {
-    const ep = new THREE.Mesh(new THREE.BoxGeometry(0.18, 0.12, 0.02), dark); ep.position.set(-0.62, 0.28, z); body.add(ep);
-  }
-  for (const z of [-0.12, 0.12]) {
-    const post = new THREE.Mesh(new THREE.BoxGeometry(0.04, 0.12, 0.02), dark); post.position.set(-0.6, 0.24, z); body.add(post);
-  }
+  part(bodyParts, new THREE.BoxGeometry(0.14, 0.025, 0.62), PAINT, [-0.62, 0.32, 0]);
+  for (const z of [-0.31, 0.31]) part(bodyParts, new THREE.BoxGeometry(0.18, 0.12, 0.02), DARK, [-0.62, 0.28, z]);
+  for (const z of [-0.12, 0.12]) part(bodyParts, new THREE.BoxGeometry(0.04, 0.12, 0.02), DARK, [-0.6, 0.24, z]);
   // front splitter
-  const spl = new THREE.Mesh(new THREE.BoxGeometry(0.12, 0.02, 0.56), dark); spl.position.set(0.66, 0.05, 0); body.add(spl);
-  // headlights
-  const hl = std(0xfff6c8, 0.2, 0, { emissive: 0xfff2b0, emissiveIntensity: 0.6 });
-  for (const z of [-0.13, 0.13]) { const h = new THREE.Mesh(new THREE.BoxGeometry(0.04, 0.03, 0.08), hl); h.position.set(0.66, 0.13, z); body.add(h); }
-  const tl = std(0xff2020, 0.3, 0, { emissive: 0xff0000, emissiveIntensity: 0.5 });
-  for (const z of [-0.2, 0.2]) { const h = new THREE.Mesh(new THREE.BoxGeometry(0.02, 0.03, 0.08), tl); h.position.set(-0.71, 0.12, z); body.add(h); }
+  part(bodyParts, new THREE.BoxGeometry(0.12, 0.02, 0.56), DARK, [0.66, 0.05, 0]);
+  // head and tail lights
+  for (const z of [-0.13, 0.13]) part(bodyParts, new THREE.BoxGeometry(0.04, 0.03, 0.08), HEAD, [0.66, 0.13, z]);
+  for (const z of [-0.2, 0.2]) part(bodyParts, new THREE.BoxGeometry(0.02, 0.03, 0.08), TAIL, [-0.71, 0.12, z]);
 
-  // wheels
-  const wheels: THREE.Mesh[] = [];
-  const rubber = std(0x101010, 0.85);
-  const hub = std(0xd0d4da, 0.25, 0.9);
+  // wheels: tyre and hub
   for (const [x, r, w] of [[0.42, 0.11, 0.1], [-0.42, 0.125, 0.13]] as [number, number, number][]) {
     for (const z of [-1, 1]) {
+      const at: [number, number, number] = [x, r, z * (0.28 + w / 2 - 0.04)];
       const wg = new THREE.CylinderGeometry(r, r, w, 16); wg.rotateX(Math.PI / 2);
-      const wh = new THREE.Mesh(wg, rubber); wh.position.set(x, r, z * (0.28 + w / 2 - 0.04)); wh.castShadow = true; group.add(wh);
+      part(wheelParts, wg, RUBBER, at);
       const hg = new THREE.CylinderGeometry(r * 0.55, r * 0.55, w + 0.005, 10); hg.rotateX(Math.PI / 2);
-      const hb = new THREE.Mesh(hg, hub); wh.add(hb);
-      wheels.push(wh);
+      part(wheelParts, hg, HUB, at);
     }
   }
-
-  return { group, body, wheels };
+  const merged = (parts: THREE.BufferGeometry[]): THREE.Mesh => {
+    const m = new THREE.Mesh(mergeSimple(parts), mat); m.castShadow = true;
+    for (const p of parts) p.dispose();
+    return m;
+  };
+  body.add(merged(bodyParts));
+  group.add(merged(wheelParts));
+  return { group, body };
 }
 
 /**
