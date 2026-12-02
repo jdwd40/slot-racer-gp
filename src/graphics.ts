@@ -15,7 +15,7 @@ export interface Preset {
    * rebuilds the view (#196; at the next page load before).
    */
   antialias: boolean;
-  /** the sun's 2048² PCF shadow map, re-rendered every frame; applies at once on a change of preset (#167) */
+  /** the sun's PCF shadow map (2048², 1024² on a touch screen, #198), re-rendered every frame; applies at once on a change of preset (#167) */
   shadows: boolean;
 }
 

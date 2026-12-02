@@ -3412,6 +3412,7 @@ async function gfxphone(run, c) {
     await race(page);
     const u = await live(page);
     c.ok('Undo on the phone: back to Balanced, the player\'s choice (manual), and the next race start has MSAA again', u.preset === 'balanced' && u.info.antialias === true && u.canvases === 1 && await read(page, () => localStorage.getItem('srgp.gfxAuto')) === 'manual', u);
+    c.ok('Balanced on a touch screen: shadows with a 1024² map, a quarter of the desktop\'s 2048² (#198)', u.info.shadows && u.info.castShadow && u.info.shadowMap?.join() === '1024,1024', u.info);
     await page.reload();
     await page.waitForFunction(booted);
     c.ok('After a reload the phone keeps the player\'s Balanced', await read(page, () => window.__game.preset) === 'balanced');

@@ -1,6 +1,6 @@
 import * as THREE from 'three';
 import * as T from './track';
-import { Y0, std, mesh, canvasTex, noise, ribbon, wall, boxAt, groupAt, figure, textTex, mergeStatic, disposeObject } from './gfx';
+import { Y0, std, ownStd, shareMaterials, mesh, canvasTex, noise, ribbon, wall, boxAt, groupAt, figure, textTex, mergeStatic, trimShadowCasters, disposeObject } from './gfx';
 import { buildScenery, matTexture, tableTexture, TEAM_COLS } from './scenery';
 import { stockSign, type BayPaint } from './bays';
 import { SCENERY } from './trackScenery';
@@ -23,6 +23,8 @@ export interface World {
 
 export { bayPaints, stockSign, type BayPaint } from './bays';
 const UNOWNED = 0x6b7280;
+/** world units: smaller scenery receives shadows but casts none (#198, gfx.trimShadowCasters) */
+const SHADOW_MIN_RADIUS = 0.5;
 
 /** Garage sign above a bay's door: dark text on white. */
 function signTex(text: string): THREE.CanvasTexture { return textTex(128, 32, '#fff', '#111', text, 'bold 22px Arial'); }
@@ -44,7 +46,13 @@ function bayBoardTex(j: number, b: BayPaint): THREE.CanvasTexture {
 
 interface Piece { s0: number; s1: number; up: boolean; }
 
-export function buildWorld(): World {
+/**
+ * Build the active circuit's world. Identical std() materials are shared within it (#198, gfx.shareMaterials): the ones changed
+ * at run time are ownStd() or private clones.
+ */
+export function buildWorld(): World { return shareMaterials(build); }
+
+function build(): World {
   const root = new THREE.Group();
   const B = T.BOUNDS;
   const side = THREE.DoubleSide;
@@ -319,7 +327,7 @@ export function buildWorld(): World {
     const banner = mesh(new THREE.BoxGeometry(0.02, 0.36, 3.2), std(0xffffff, 0.6, 0, { map: textTex(512, 64, '#1a1d22', '#ffd23f', 'SLOT RUSH GP', 'bold italic 44px Arial') }));
     banner.position.set(-0.17, 2.3, -0.25); banner.rotation.y = Math.PI; gant.add(banner);
     for (let i = 0; i < 5; i++) {
-      const lm = std(0x330000, 0.3, 0, { emissive: 0x000000 });
+      const lm = ownStd(0x330000, 0.3, 0, { emissive: 0x000000 });
       startLights.push(lm);
       const l = new THREE.Mesh(new THREE.SphereGeometry(0.11, 12, 8), lm); l.position.set(0, 2.55, -1.05 + i * 0.4); gant.add(l);
       const cup = new THREE.Mesh(new THREE.CylinderGeometry(0.13, 0.13, 0.08, 10), postM); cup.position.set(0, 2.52, -1.05 + i * 0.4); gant.add(cup);
@@ -366,11 +374,15 @@ export function buildWorld(): World {
   // per bay: the garage door band (owner's colour) and the sign above it (owner's name)
   const bayBands: THREE.MeshStandardMaterial[] = [];
   const baySigns: THREE.MeshStandardMaterial[] = [];
-  const tint = (j: number, g: THREE.Group): THREE.Group => { bayTint[j].push((g.children[0] as THREE.Mesh).material as THREE.MeshStandardMaterial); return g; };
+  // a crew member's body takes the owner's colour: its own copy of the (shared) figure material
+  const tint = (j: number, g: THREE.Group): THREE.Group => {
+    const b = g.children[0] as THREE.Mesh, m = (b.material as THREE.MeshStandardMaterial).clone();
+    b.material = m; bayTint[j].push(m); return g;
+  };
   for (let j = 0; j < T.BAYS.length; j++) {
     const bs = T.BAYS[j];
     root.add(mesh(ribbon(bs - T.BAY_HALF, bs + T.BAY_HALF, () => T.BAY_D - 0.6, () => T.PIT_D - 0.6, Y0 - 0.0012, 0.3), std(0x4a4d55, 0.6, 0, { side })));
-    const tc = std(TEAM_COLS[j], 0.5, 0, { side });
+    const tc = ownStd(TEAM_COLS[j], 0.5, 0, { side });
     bayTint[j].push(tc);
     for (const e of [-1, 1]) root.add(mesh(ribbon(bs + e * T.BAY_HALF - 0.05, bs + e * T.BAY_HALF + 0.05, () => T.BAY_D - 0.6, () => T.PIT_D + 0.6, Y0 + 0.0035, 0.1), tc));
     // back line across the bay, in the owner's colour too
@@ -390,7 +402,7 @@ export function buildWorld(): World {
       root.add(tint(j, figure(TEAM_COLS[j], cp.x, cp.y)));
     }
     const pb = groupAt(bs - 0.9, T.PIT_D - 0.95);
-    const boardMat = std(0xffffff, 0.5, 0, { map: textTex(64, 48, '#111', '#fff', String(j + 1), 'bold 34px Arial') });
+    const boardMat = ownStd(0xffffff, 0.5, 0, { map: textTex(64, 48, '#111', '#fff', String(j + 1), 'bold 34px Arial') });
     bayBoards.push(boardMat);
     const board = mesh(new THREE.BoxGeometry(0.34, 0.3, 0.03), boardMat, castRecv);
     board.position.y = 0.66; pb.add(board);
@@ -410,7 +422,7 @@ export function buildWorld(): World {
     const s = T.BAYS[j] + 0.3;
     const gr = groupAt(s, -1.7);
     const stool = mesh(new THREE.BoxGeometry(0.5, 0.3, 0.28), std(0x2b2f36, 0.5), castRecv); stool.position.y = 0.47; gr.add(stool);
-    const monMat = std(0x0f172a, 0.3, 0.2, { emissive: TEAM_COLS[j], emissiveIntensity: 0.25 });
+    const monMat = ownStd(0x0f172a, 0.3, 0.2, { emissive: TEAM_COLS[j], emissiveIntensity: 0.25 });
     bayGlowMon.push(monMat);
     const mon = mesh(new THREE.BoxGeometry(0.34, 0.2, 0.03), monMat); mon.position.set(0, 0.72, 0.12); gr.add(mon);
     root.add(gr);
@@ -427,9 +439,9 @@ export function buildWorld(): World {
     const stripe = mesh(new THREE.BoxGeometry(len + 0.62, 0.14, 0.04), std(0xd42a22, 0.5)); stripe.position.set(0, 1.56, -0.99); gr.add(stripe);
     for (let j = 0; j < 4; j++) {
       const door = mesh(new THREE.BoxGeometry(2.2, 1.0, 0.04), std(0x15171b, 0.6)); door.position.set(T.BAYS[j] - mid, 0.52, -0.92); gr.add(door);
-      const bandMat = std(TEAM_COLS[j], 0.5); bayBands.push(bandMat);
+      const bandMat = ownStd(TEAM_COLS[j], 0.5); bayBands.push(bandMat);
       const band = mesh(new THREE.BoxGeometry(2.2, 0.12, 0.05), bandMat); band.position.set(T.BAYS[j] - mid, 1.12, -0.93); gr.add(band);
-      const signMat = std(0xffffff, 0.5, 0, { map: signTex(stockSign(j)) }); baySigns.push(signMat);
+      const signMat = ownStd(0xffffff, 0.5, 0, { map: signTex(stockSign(j)) }); baySigns.push(signMat);
       const sign = mesh(new THREE.BoxGeometry(0.9, 0.22, 0.03), signMat);
       sign.position.set(T.BAYS[j] - mid, 1.32, -0.93); gr.add(sign);
     }
@@ -605,6 +617,7 @@ export function buildWorld(): World {
   }
 
   buildScenery(root, { theme, B, nearTrack, isBlocked, blocked, L });
+  trimShadowCasters(root, SHADOW_MIN_RADIUS);
   mergeStatic(root);
 
   const paintBays = (bays: BayPaint[]): void => {

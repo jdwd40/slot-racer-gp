@@ -10,8 +10,32 @@ export const Y0 = 0.05;
 
 // 2D (x, y-north) -> three (x, h, -y)
 
-export function std(color: number, rough = 0.7, metal = 0, extra: THREE.MeshStandardMaterialParameters = {}): THREE.MeshStandardMaterial {
+/** A material of its own, never shared: for one changed at run time (start lights, bay paint, ...). */
+export function ownStd(color: number, rough = 0.7, metal = 0, extra: THREE.MeshStandardMaterialParameters = {}): THREE.MeshStandardMaterial {
   return new THREE.MeshStandardMaterial({ color, roughness: rough, metalness: metal, ...extra });
+}
+
+/** the materials std() hands out while shareMaterials() builds, by their parameters (textures by identity) */
+let shared: Map<string, THREE.MeshStandardMaterial> | null = null;
+
+/**
+ * A standard material. While shareMaterials() builds, identical parameters give the same material (#198), so mergeStatic can
+ * merge the meshes that use it and three.js switches materials less: never change one from std() afterwards, use ownStd().
+ */
+export function std(color: number, rough = 0.7, metal = 0, extra: THREE.MeshStandardMaterialParameters = {}): THREE.MeshStandardMaterial {
+  if (!shared) return ownStd(color, rough, metal, extra);
+  let key = `${color}|${rough}|${metal}`;
+  for (const [k, v] of Object.entries(extra)) key += `|${k}=${(v as { uuid?: string } | null)?.uuid ?? String(v)}`;
+  let m = shared.get(key);
+  if (!m) { m = ownStd(color, rough, metal, extra); shared.set(key, m); }
+  return m;
+}
+
+/** Run `build` with std() sharing identical materials. The sharing ends with the build, so nothing outlives what it built. */
+export function shareMaterials<R>(build: () => R): R {
+  const outer = shared;
+  shared = new Map();
+  try { return build(); } finally { shared = outer; }
 }
 
 export function mesh(g: THREE.BufferGeometry, m: THREE.Material, shadow = { cast: false, receive: true }): THREE.Mesh {
@@ -107,6 +131,18 @@ export function groupAt(s: number, d: number, onSurface = false): THREE.Group {
   return g;
 }
 
+/** A copy of `geo` with exactly an index, normals and texture coordinates (zeros when it had none), as mergeSimple wants. */
+export function simpleGeometry(geo: THREE.BufferGeometry): THREE.BufferGeometry {
+  const g = geo.clone();
+  if (!g.getIndex()) {
+    const n = g.getAttribute('position').count; const idx: number[] = []; for (let i = 0; i < n; i++) idx.push(i); g.setIndex(idx);
+  }
+  if (!g.getAttribute('normal')) g.computeVertexNormals();
+  if (!g.getAttribute('uv')) g.setAttribute('uv', new THREE.Float32BufferAttribute(new Float32Array(g.getAttribute('position').count * 2), 2));
+  for (const name of Object.keys(g.attributes)) if (!['position', 'normal', 'uv'].includes(name)) g.deleteAttribute(name);
+  return g;
+}
+
 export function mergeSimple(gs: THREE.BufferGeometry[]): THREE.BufferGeometry {
   const pos: number[] = [], nor: number[] = [], uv: number[] = [], idx: number[] = [];
   let off = 0;
@@ -152,10 +188,20 @@ export function figure(color: number, x: number, y: number, z = 0, helmet = 0xf2
 }
 
 /**
- * Merge the static meshes directly under `root` that share a material (and
- * shadow flags) into single draws. Instanced meshes and groups are left alone.
+ * Merge the static meshes under `root` that share a material (and shadow flags) into single draws. Meshes inside groups
+ * (buildings, gantries, signs: nothing in them moves) are first moved up to `root` where their place survives that (#198):
+ * every group between them and `root` unscaled. Instanced meshes are left alone.
  */
 export function mergeStatic(root: THREE.Group): void {
+  root.updateMatrixWorld(true);
+  const lift: THREE.Mesh[] = [];
+  root.traverse((o) => {
+    if (o === root || !(o as THREE.Mesh).isMesh || o.parent === root) return;
+    for (let p = o.parent; p && p !== root; p = p.parent) if (Math.abs(p.scale.x - 1) + Math.abs(p.scale.y - 1) + Math.abs(p.scale.z - 1) > 1e-6) return;
+    lift.push(o as THREE.Mesh);
+  });
+  for (const m of lift) root.attach(m);
+  for (const o of [...root.children]) if (!(o as THREE.Mesh).isMesh && o.children.length === 0) root.remove(o);
   const buckets = new Map<string, { mat: THREE.Material; cast: boolean; recv: boolean; meshes: THREE.Mesh[] }>();
   for (const o of root.children) {
     const m = o as THREE.Mesh;
@@ -169,15 +215,8 @@ export function mergeStatic(root: THREE.Group): void {
     if (b.meshes.length < 2) continue;
     const parts: THREE.BufferGeometry[] = [];
     for (const m of b.meshes) {
-      let g = m.geometry.clone();
-      if (!g.getIndex()) {
-        const n = g.getAttribute('position').count; const idx: number[] = []; for (let i = 0; i < n; i++) idx.push(i); g.setIndex(idx);
-      }
-      if (!g.getAttribute('normal')) g.computeVertexNormals();
-      if (!g.getAttribute('uv')) g.setAttribute('uv', new THREE.Float32BufferAttribute(new Float32Array(g.getAttribute('position').count * 2), 2));
-      for (const name of Object.keys(g.attributes)) if (!['position', 'normal', 'uv'].includes(name)) g.deleteAttribute(name);
       m.updateMatrix();
-      g = g.applyMatrix4(m.matrix);
+      const g = simpleGeometry(m.geometry).applyMatrix4(m.matrix);
       parts.push(g);
       root.remove(m);
       m.geometry.dispose();
@@ -187,6 +226,21 @@ export function mergeStatic(root: THREE.Group): void {
     for (const p of parts) p.dispose();
     root.add(merged);
   }
+}
+
+/**
+ * Fewer shadow casters (#198): a mesh under `root` smaller than `minRadius` (its bounding sphere, in world units) stops casting
+ * a shadow; it still receives them. Each caster is another draw in the shadow pass every frame, and the shadows of posts,
+ * boards and figures are a few pixels. Instanced meshes (trees, crowds, tyre stacks: one draw each) keep theirs.
+ */
+export function trimShadowCasters(root: THREE.Object3D, minRadius: number): void {
+  root.updateMatrixWorld(true);
+  root.traverse((o) => {
+    const m = o as THREE.Mesh;
+    if (!m.isMesh || !m.castShadow || (o as THREE.InstancedMesh).isInstancedMesh) return;
+    if (!m.geometry.boundingSphere) m.geometry.computeBoundingSphere();
+    if (m.geometry.boundingSphere!.radius * m.matrixWorld.getMaxScaleOnAxis() < minRadius) m.castShadow = false;
+  });
 }
 
 /**

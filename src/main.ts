@@ -1221,7 +1221,7 @@ function frame(now: number): void {
   else updateCamera(dt, poses[Math.max(0, race.cars.indexOf(me()))]);
   syncCars(dt, time, poses);
   // the blended cars trail the live state by up to a step; the ghost must trail with them to line up
-  ghost.update(race.raceTime - (1 - alpha) * STEP, screen === 'race' ? dt : 0);
+  ghost.update(race.raceTime - (1 - alpha) * STEP);
   view?.syncArrows(race, me(), time);
   syncAudio();
   const hudShown = screen === 'race' || screen === 'pause' || screen === 'results' || screen === 'netwait';
