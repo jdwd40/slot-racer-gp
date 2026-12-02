@@ -18,7 +18,7 @@ import { PresetId, pixelRatioFor, presetFor, savedPreset, savePreset } from './g
 import { AutoQuality, isPhone } from './autoQuality';
 import { NetSession, loadSeat, refusalText, type Conn, type ResultView, type EndReason } from './net/session';
 import { AccountClient, accountKey, type AuthState } from './net/account';
-import { SnapBuffer, applySnapshot, localEvent, mirrorRace } from './net/mirror';
+import { SnapBuffer, applyMotion, applySnapshot, localEvent, mirrorRace } from './net/mirror';
 import { LIVERIES as NET_LIVERIES, type AwardsView, type CareerStats, type ChampionshipTag, type LiveryId, type PublicRoom, type ServerMsg } from './net/protocol';
 import type { RaceSnapshot, WireEvent } from './race';
 import type { SocketCtor } from './net/client';
@@ -624,12 +624,11 @@ function syncAudio(): void {
 }
 
 // ------------------------------------------------------------ online (docs/online-client.md)
-/** How far behind the newest server snapshot cars are drawn: two snapshot intervals at the default 20 Hz. */
-const NET_DELAY_MS = 100;
 let net: NetSession | null = null;
 /** the server race the mirror was built for (null in the lobby or offline) */
 let netRaceId: string | null = null;
-const netBuf = new SnapBuffer(NET_DELAY_MS);
+/** #200: cars are drawn behind the newest snapshot by a delay adapted to the measured arrival jitter (80-250 ms) */
+const netBuf = new SnapBuffer();
 /** #199: the ping / connection-quality dot in the online race HUD and lobby */
 const netQ = new NetIndicator();
 let netNotice = '';
@@ -1210,7 +1209,9 @@ function frame(now: number): void {
   if (net && netRaceId) {
     // online: never simulated here. This browser's pedals go to the server (sendHeld); cars are drawn from buffered snapshots
     sendHeld();
-    const at = netBuf.sample(performance.now());
+    // #200: the local car at the shorter lead delay; speed and pedal (sound, HUD) as drawn, not as newest received
+    const at = netBuf.sample(performance.now(), localId);
+    applyMotion(race, netBuf);
     poses = poseBuf.sampled(race.cars, at);
   } else {
     stepper.frame(now, simulating, tick);

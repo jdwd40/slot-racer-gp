@@ -91,7 +91,43 @@ export function localEvent(r: Race, e: WireEvent): RaceEvent | null {
 }
 
 // ------------------------------------------------------------------------------------------------ interpolation
-interface Entry { tick: number; at: number; poses: Map<DriverId, Pose>; }
+/** A car's motor speed and pedal on the drawn frame (#200): interpolated with its placement, so sound and HUD match the picture. */
+export interface Motion { v: number; throttle: number; }
+interface Entry { tick: number; at: number; poses: Map<DriverId, Pose>; motion: Map<DriverId, Motion>; }
+
+/**
+ * Adaptive interpolation delay (#200), in ms behind the fastest recent arrival (the clock offset): never under MIN (a clean
+ * link at 20 Hz needs about one snapshot interval plus the server's timer slack) nor over MAX (a link that bad holds anyway),
+ * and START until a few arrivals have been measured.
+ */
+export const DELAY_MIN_MS = 80;
+export const DELAY_MAX_MS = 250;
+export const DELAY_START_MS = 100;
+/**
+ * How the delay is measured: over the last WINDOW arrivals (10 s at 20 Hz), the time from each snapshot's server time to the
+ * arrival of the next one (one interval plus that arrival's lateness: the buffer runs dry exactly when this exceeds the delay),
+ * at quantile Q, plus PAD; START until MEASURED arrivals. The local driver's car (the lead) takes the same measurement with a
+ * lower floor, LEAD_MIN_MS: it is drawn sooner only where MIN, not the link, sets the others' delay (a clean link), so it
+ * never holds more often than they do. A lower quantile for it was tried and held visibly (docs/online-client.md).
+ */
+const WINDOW = 200;
+const MEASURED = 20;
+const Q = 0.99;
+const PAD_MS = 10;
+export const LEAD_MIN_MS = 60;
+/**
+ * The drawn clock moves to a new delay by running at most SLEW_MAX fast or slow (GAIN per ms of difference, so 25 ms off is
+ * the full 5 %): never a jump, never backwards. It jumps straight to the target only when it is SNAP_MS or more off (a stall
+ * re-anchor, the run-on's fast clock) or SNAP_MS or more has passed since the last frame (a resumed tab, a long main-thread
+ * stall: slewing across that whole gap would overshoot by seconds). Cars never move back: a clock that jumped behind what was
+ * already drawn holds them there until it catches up. A frame gap of HITCH_MS up to HITCH_MAX_MS (the page itself stalled,
+ * not hidden) drops the arrival measurements taken during it, which say how late this page read them, not the network.
+ */
+export const SLEW_MAX = 0.05;
+const GAIN = 0.002;
+const SNAP_MS = 300;
+const HITCH_MS = 200;
+const HITCH_MAX_MS = 2000;
 
 export interface BufferStats {
   /** snapshots received / ignored as stale or duplicate */
@@ -104,24 +140,55 @@ export interface BufferStats {
   maxGapMs: number;
   /** current buffered snapshots */
   depth: number;
+  /** #200: the interpolation delay drawn at (ms behind the fastest recent arrival) and the one it is moving to */
+  delayMs: number; targetMs: number;
 }
+
+const ms = (e: Entry): number => e.tick * STEP * 1000;
+const clamp = (x: number, lo: number, hi: number): number => Math.min(hi, Math.max(lo, x));
 
 /**
  * Snapshot arrival times mapped onto server ticks. The offset (arrival time minus server time) follows the fastest recent
  * arrival, so jitter only ever delays drawing, and it is re-anchored after a stall so the view never runs seconds behind.
+ * The delay behind it adapts to the measured lateness of arrivals (#200), and the drawn clock slews to it smoothly.
  */
 export class SnapBuffer {
   private q: Entry[] = [];
   private offset: number | null = null;
   private lastAt = 0;
-  stats: BufferStats = { received: 0, stale: 0, starved: 0, frames: 0, reanchors: 0, maxGapMs: 0, depth: 0 };
+  /** ring of the last WINDOW measurements: arrival time minus the previous snapshot's server time (local clock, ms) */
+  private need: number[] = [];
+  /** measurements taken since the last frame (dropped if that frame was a page stall) */
+  private fresh = 0;
+  /** what the drawn clock aims for: local time minus server time drawn, for every car and for the lead */
+  private lag = 0;
+  private leadLag = 0;
+  /** the drawn server time, when it was last advanced, how far ahead the lead car is drawn, and the latest time shown */
+  private rt = 0;
+  private rtAt: number | null = null;
+  private lead = 0;
+  private shown = -Infinity;
+  private shownLead = -Infinity;
+  private readonly out = new Map<DriverId, Pose>();
+  private readonly scratch = new Map<DriverId, Pose>();
+  private readonly drawnMotion = new Map<DriverId, Motion>();
+  stats: BufferStats = { received: 0, stale: 0, starved: 0, frames: 0, reanchors: 0, maxGapMs: 0, depth: 0, delayMs: 0, targetMs: 0 };
 
-  /** delayMs: how far behind the newest snapshot to draw; max: entries kept (bounded memory however long the race) */
-  constructor(public delayMs = 100, private max = 24, private stallMs = 600) {}
+  /**
+   * delayMs: a fixed delay instead of the adaptive one (tests and tools); max: entries kept (bounded memory however long the
+   * race); stallMs: a later arrival than this re-anchors the clock
+   */
+  constructor(private readonly delayMs: number | null = null, private max = 24, private stallMs = 600) {}
 
   get latestTick(): number { return this.q.length ? this.q[this.q.length - 1].tick : -1; }
 
-  reset(): void { this.q = []; this.offset = null; this.lastAt = 0; }
+  /** Each car's motor speed and pedal as last drawn (sample), at the same delay as its placement. */
+  get motion(): ReadonlyMap<DriverId, Motion> { return this.drawnMotion; }
+
+  reset(): void {
+    this.q = []; this.offset = null; this.lastAt = 0; this.need = []; this.fresh = 0;
+    this.rtAt = null; this.lead = 0; this.shown = -Infinity; this.shownLead = -Infinity; this.out.clear(); this.scratch.clear(); this.drawnMotion.clear();
+  }
 
   /** How long ago (ms, local time `now`) the newest snapshot arrived: Infinity before the first (#177, motors fade on a stall). */
   age(now: number): number { return this.lastAt ? now - this.lastAt : Infinity; }
@@ -132,39 +199,122 @@ export class SnapBuffer {
     if (this.q.length && tick <= this.latestTick) { this.stats.stale++; return false; }
     if (this.lastAt) this.stats.maxGapMs = Math.max(this.stats.maxGapMs, at - this.lastAt);
     this.lastAt = at;
+    const prev = this.q.length ? ms(this.q[this.q.length - 1]) : null;
     const poses = new Map<DriverId, Pose>();
-    for (const c of snap.cars) poses.set(c.id, { x: c.x, y: c.y, z: c.z, h: c.h, roll: c.roll, pitch: c.pitch });
-    this.q.push({ tick, at, poses });
+    const motion = new Map<DriverId, Motion>();
+    for (const c of snap.cars) {
+      poses.set(c.id, { x: c.x, y: c.y, z: c.z, h: c.h, roll: c.roll, pitch: c.pitch });
+      motion.set(c.id, { v: c.v, throttle: c.throttle });
+    }
+    this.q.push({ tick, at, poses, motion });
     if (this.q.length > this.max) this.q.splice(0, this.q.length - this.max);
     const sample = at - tick * STEP * 1000;
     if (this.offset === null || sample < this.offset) this.offset = sample;
-    else if (sample - this.offset > this.stallMs) { this.offset = sample; this.stats.reanchors++; }
+    else if (sample - this.offset > this.stallMs) { this.offset = sample; this.stats.reanchors++; this.need = []; this.fresh = 0; }
     else this.offset += (sample - this.offset) * 0.02;   // follow slow drift (clock rate, server catch-up) without jitter
+    if (prev !== null) {
+      this.need.push(at - prev);
+      if (this.need.length > WINDOW) this.need.shift();
+      this.fresh++;
+    }
+    this.aim();
     this.stats.depth = this.q.length;
     return true;
   }
 
-  /** Server time (ms of simulation) to draw at local time `now`. */
-  renderTime(now: number): number { return this.offset === null ? 0 : now - this.offset - this.delayMs; }
+  /** The delay to draw at (and the lead's), from the measured arrivals. */
+  private aim(): void {
+    const off = this.offset ?? 0;
+    let delay = this.delayMs ?? DELAY_START_MS, leadDelay = delay;
+    if (this.delayMs === null && this.need.length >= MEASURED) {
+      const s = [...this.need].sort((a, b) => a - b);
+      const need = s[Math.min(s.length - 1, Math.ceil(Q * s.length) - 1)] - off + PAD_MS;
+      delay = clamp(need, DELAY_MIN_MS, DELAY_MAX_MS);
+      leadDelay = clamp(need, LEAD_MIN_MS, delay);
+    }
+    this.lag = off + delay; this.leadLag = off + leadDelay;
+    this.stats.targetMs = delay;
+  }
 
-  /** Interpolated placement of every buffered car at local time `now`; null before the first snapshot. */
-  sample(now: number): Map<DriverId, Pose> | null {
+  /**
+   * Server time (ms of simulation) to draw at local time `now`: the clock advanced from the last frame at the slewed rate, or
+   * jumped to its target, and never behind what was already shown (asking twice for the same `now` changes nothing). Local time
+   * is expected not to run backwards; if it does, the drawn time stands still.
+   */
+  renderTime(now: number): number {
+    if (this.offset === null) return 0;
+    if (now === this.rtAt) return Math.max(this.rt, this.shown);
+    const dt = this.rtAt === null ? 0 : Math.max(0, now - this.rtAt);
+    if (dt >= HITCH_MS && dt <= HITCH_MAX_MS && this.fresh > 0 && this.need.length - this.fresh >= MEASURED) {
+      this.need.length -= Math.min(this.fresh, this.need.length);
+      this.aim();
+    }
+    this.fresh = 0;
+    const target = now - this.lag, leadTarget = this.lag - this.leadLag;
+    if (this.rtAt === null || dt >= SNAP_MS || Math.abs(this.rt + dt - target) >= SNAP_MS) { this.rt = target; this.lead = leadTarget; }
+    else {
+      const err = this.rt + dt - target;
+      this.rt += dt * (1 - clamp(err * GAIN, -SLEW_MAX, SLEW_MAX));
+      this.lead += clamp(leadTarget - this.lead, -SLEW_MAX * dt, SLEW_MAX * dt);
+    }
+    this.rtAt = now;
+    // reported within its valid range: the clock is briefly further off while it snaps (or chases a fast server clock)
+    this.stats.delayMs = clamp(now - this.rt - this.offset, 0, DELAY_MAX_MS);
+    // what is drawn: never behind what was already shown
+    return Math.max(this.rt, this.shown);
+  }
+
+  /**
+   * Interpolated placement of every buffered car at local time `now`; null before the first snapshot. `lead` names the car
+   * drawn at the shorter lead delay (the local driver's; the seam a later local prediction replaces). The returned map, and
+   * `motion`, are reused by the next call.
+   */
+  sample(now: number, lead: DriverId | null = null): Map<DriverId, Pose> | null {
     if (!this.q.length) return null;
     this.stats.frames++;
     const rt = this.renderTime(now);
-    const ms = (e: Entry): number => e.tick * STEP * 1000;
     const last = this.q[this.q.length - 1];
-    if (rt >= ms(last)) { if (rt > ms(last) + 1) this.stats.starved++; return last.poses; }
-    if (rt <= ms(this.q[0])) return this.q[0].poses;
-    let i = this.q.length - 2;
-    while (i > 0 && ms(this.q[i]) > rt) i--;
-    const a = this.q[i], b = this.q[i + 1];
-    const alpha = (rt - ms(a)) / Math.max(1e-6, ms(b) - ms(a));
-    const out = new Map<DriverId, Pose>();
-    for (const [id, pb] of b.poses) { const pa = a.poses.get(id); out.set(id, pa ? blendPose(pa, pb, alpha) : pb); }
-    // entries wholly behind the render time are no longer needed (keep one before it to interpolate from)
+    if (rt > ms(last) + 1) this.stats.starved++;
+    this.shown = Math.min(rt, ms(last));
+    const lt = Math.max(rt + this.lead, this.shownLead);
+    this.shownLead = Math.min(lt, ms(last));
+    // entries wholly behind the render time are no longer needed (keep the one at or before it to interpolate from)
+    let i = 0;
+    while (i < this.q.length - 1 && ms(this.q[i + 1]) <= rt) i++;
     if (i > 0) this.q.splice(0, i);
     this.stats.depth = this.q.length;
-    return out;
+    this.out.clear();
+    for (const id of last.poses.keys()) this.place(id, id === lead ? lt : rt);
+    return this.out;
+  }
+
+  /** One car at server time `t`: between the two entries that bracket it, or held at the nearest end (never extrapolated). */
+  private place(id: DriverId, t: number): void {
+    const q = this.q;
+    let b = q.length;
+    while (b > 0 && ms(q[b - 1]) > t) b--;
+    const B = q[Math.min(b, q.length - 1)], A = b > 0 && b < q.length ? q[b - 1] : null;
+    const pb = B.poses.get(id), mb = B.motion.get(id), pa = A?.poses.get(id), ma = A?.motion.get(id);
+    if (!pb || !mb) return;   // not in that snapshot: drawn from its own state (PoseBuffer.sampled)
+    let m = this.drawnMotion.get(id);
+    if (!m) { m = { v: 0, throttle: 0 }; this.drawnMotion.set(id, m); }
+    if (!A || !pa || !ma) { this.out.set(id, pb); m.v = mb.v; m.throttle = mb.throttle; return; }
+    const alpha = (t - ms(A)) / Math.max(1e-6, ms(B) - ms(A));
+    let o = this.scratch.get(id);
+    if (!o) { o = { x: 0, y: 0, z: 0, h: 0, roll: 0, pitch: 0 }; this.scratch.set(id, o); }
+    this.out.set(id, blendPose(pa, pb, alpha, o));
+    m.v = ma.v + (mb.v - ma.v) * alpha; m.throttle = ma.throttle + (mb.throttle - ma.throttle) * alpha;
+  }
+}
+
+/**
+ * Give the mirror's cars the speed and pedal they are drawn with (#200), after a sample: the motor sound, the HUD's throttle
+ * bar and the camera then follow the picture rather than the newest snapshot (which arrived 80-250 ms ahead of it). The next
+ * snapshot overwrites them with its own values, and the next frame sets them back.
+ */
+export function applyMotion(r: Race, buf: SnapBuffer): void {
+  for (const c of r.cars) {
+    const m = buf.motion.get(c.id);
+    if (m) { c.v = m.v; c.throttle = m.throttle; }
   }
 }

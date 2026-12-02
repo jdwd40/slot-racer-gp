@@ -49,7 +49,24 @@ The title screen names them separately:
 - **Wire format (#67).** Snapshots arrive as keyframes and deltas with the static car fields once per race ([online-server.md](online-server.md#state-messages)). `OnlineClient` decodes them (`SnapDecoder` in `src/net/snapwire.ts`, one per connection) before anything else sees them, so `NetSession`, `applySnapshot`, `mirrorRace`, `SnapBuffer` and the bots read a full `RaceSnapshot` as before. The continuously changing floats (positions, angles, speed, distance, pedals, fuel, race clock) are rounded to 3 decimals on the wire (a tank with any fuel left never arrives as `0`, #79); everything else, lap times included, is exact. A state that cannot be decoded (a delta without its base) is dropped whole and the next keyframe, within 1 s, recovers; a resume starts from a keyframe with the static fields. A round trip of a whole recorded race checks the decoded stream against the full snapshots and the mirrors against each other (`test/server/snapwire.test.ts`).
 - **Corrections never replay anything.** A snapshot replaces state; nothing is re-derived. Completed laps, pit visits, penalties and results are whatever the server says. Snapshots with a tick not newer than the last are dropped whole. One-shot events (toasts, sounds, flashes) arrive once, in the state message that first carries them. A resume's catch-up state has no events, so nothing replays after a reconnect. It is the room's last broadcast state, so its tick may equal the newest one this page already had, which is then dropped as not newer.
 - **Interpolation and buffering.** `SnapBuffer` keeps at most 24 snapshots.
-  - Cars are drawn 100 ms (two snapshot intervals at 20 Hz) behind the newest one, interpolated between the two that bracket that time.
+  - Cars are drawn behind the newest snapshot, interpolated between the two that bracket the drawn time. The delay adapts to the link (#200). Before #200 it was a fixed 100 ms.
+    - It is measured over the last 200 arrivals (10 s at 20 Hz). For each arrival the buffer takes the time from the previous snapshot's server time to this arrival: one snapshot interval plus this arrival's lateness. The buffer runs dry exactly when that exceeds the delay. The delay is the 99th percentile of these plus 10 ms, measured from the fastest recent arrival, clamped to 80–250 ms. It is 100 ms until 20 arrivals are measured.
+    - The drawn clock moves to a new delay by running at most 5% fast or slow, so it never jumps or steps back. It jumps straight to its target in two cases. One is when it is 300 ms or more off: a re-anchor after a stall, or the run-on's fast server clock. The other is when 300 ms or more passed since the last frame: a resumed tab or a long main-thread stall. Slewing across that whole gap would overshoot by seconds. Cars never move back: if the clock jumps behind what was already drawn, they hold until it catches up.
+    - A frame gap of 200 ms to 2 s means the page itself stalled. The arrival measurements taken during it record how late the page read the snapshots, not the network, so they are dropped. A single hitch then does not hold the delay high for the next 10 s.
+    - The local driver's car is drawn with the same measurement but a 60 ms floor instead of 80. On a clean link that draws it about 10 ms sooner. On a jittery link the measurement is above 80 ms anyway, so it gets no lead and never holds more often than the other cars. A lower quantile for it held visibly in the sweep, so a larger lead is left to local prediction (#202). `SnapBuffer.sample(now, lead)` is the seam.
+    - Each car's speed and pedal are interpolated with its placement. `applyMotion` writes them onto the mirror's cars every frame, so motor pitch, the HUD throttle bar and the camera follow the picture rather than the newest snapshot. The next snapshot overwrites them and the next frame sets them back.
+    - `BufferStats.delayMs` and `targetMs` give the current and target delay. The current delay is reported within 0–250 ms. The bug-report line (`netSummary`, #199) includes `delay`.
+    - Offline sweep (the real `SnapBuffer`, synthetic 20 Hz arrivals with 40 ms base latency, TCP order kept, 60 Hz frames, 2 min each). Frozen frames and freezes per minute, before → after; the average delay over the base latency in brackets:
+
+      | Link | Fixed 100 ms | Adaptive |
+      |---|---|---|
+      | clean | 0%, 0/min (101 ms) | 0%, 0/min (81 ms; local car 70 ms) |
+      | jitter uniform 0–40 ms | 0%, 0/min (108 ms) | 0%, 0/min (107 ms) |
+      | jitter uniform 0–80 ms | 4.6%, 147/min (115 ms) | 0%, 0.5/min (145 ms) |
+      | jitter exponential, 15 ms mean | 0.7%, 17/min (106 ms) | 0.2%, 4/min (130 ms) |
+      | jitter exponential, 30 ms mean | 8.6%, 132/min (110 ms) | 0.5%, 9/min (198 ms) |
+      | exp. 15 ms + 150–400 ms stall every ~3 s | 7.8%, 34/min (107 ms) | 2.7%, 15/min (249 ms) |
+      | exp. 30 ms + 200–700 ms stall every ~2 s (70 ms base) | 25.5%, 132/min (111 ms) | 11.5%, 31/min (257 ms) |
   - When the buffer runs dry, cars hold their last placement and never extrapolate.
   - The clock offset follows the fastest recent arrival. After a stall over 600 ms it re-anchors instead of drawing seconds behind.
   - No client prediction was added. The measured press-to-confirmation time on the protocol path is about 31 ms on loopback and 185 ms with 60 ms added each way plus jitter (see the evidence). That leaves the server simply authoritative.
@@ -121,7 +138,7 @@ The title screen names them separately:
 
 ## Server capacity and configuration
 
-The client adds no server setting. The configured limits from [online-server.md](online-server.md#resource-limits) are unchanged: `SLOTRUSH_ROOM_CAP=6` rooms of at most 4 humans, 20 snapshots/s, `MemoryMax=256M`, `CPUQuota=60%`. Those were measured at about 99 MB RSS and 9% of a core with 24 racing sockets. Each browser receives about 12 KB/s while racing since protocol v2 (about 84–97 KB/s before, #67). The 100 ms interpolation delay covers one lost or late snapshot at 20 Hz. If the owner lowers `SLOTRUSH_SNAPSHOT_HZ` to 10 for bandwidth, the client still works, but cars will hold more often, so raise `NET_DELAY_MS` in `src/main.ts` to 200 at the same time.
+The client adds no server setting. The configured limits from [online-server.md](online-server.md#resource-limits) are unchanged: `SLOTRUSH_ROOM_CAP=6` rooms of at most 4 humans, 20 snapshots/s, `MemoryMax=256M`, `CPUQuota=60%`. Those were measured at about 99 MB RSS and 9% of a core with 24 racing sockets. Each browser receives about 12 KB/s while racing since protocol v2 (about 84–97 KB/s before, #67). The interpolation delay adapts to the snapshot rate as well as the jitter (#200): it measures the interval between snapshots too. If the owner lowers `SLOTRUSH_SNAPSHOT_HZ` to 10 for bandwidth, the client raises its delay to cover the longer interval, up to the 250 ms cap.
 
 ## After activation (owner)
 

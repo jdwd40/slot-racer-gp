@@ -731,7 +731,7 @@ async function layout(run, c) {
       await page.locator('.fb-pause-link').click();
       const ctx = await waitVal(page, () => document.querySelector('.fb-ctx pre')?.textContent || null, 10000);
       const line = /^online: (.*)$/m.exec(ctx ?? '')?.[1] ?? '';
-      c.ok(`${view}: the feedback form's context names RTT, jitter, starved frames and reconnects (#199)`, /^available; rtt \d+ms \(\d+-\d+, n\d+\), jitter \d+ms, lost \d+, starved \d+\/\d+ \([\d.]+%\), maxgap \d+ms, reconnects 0$/.test(line) && line.length <= 300, { line, ctx });
+      c.ok(`${view}: the feedback form's context names RTT, jitter, starved frames, the interpolation delay (#200) and reconnects (#199)`, /^available; rtt \d+ms \(\d+-\d+, n\d+\), jitter \d+ms, lost \d+, starved \d+\/\d+ \([\d.]+%\), maxgap \d+ms, delay \d+ms, reconnects 0$/.test(line) && line.length <= 300, { line, ctx });
       await page.keyboard.press('Escape');
       await waitFor(page, () => !document.querySelector('.fb-modal'), undefined, 5000).catch(() => null);
     }

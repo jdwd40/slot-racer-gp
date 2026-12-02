@@ -121,13 +121,15 @@ describe('netSummary (the feedback report context)', () => {
     feed(p, [40, 48, 44]);
     const s = netSummary(p, { frames: 2400, starved: 12, maxGapMs: 181.4 }, 1);
     expect(s).toBe(`rtt ${Math.round(p.srtt!)}ms (40-48, n3), jitter ${Math.round(p.jitter)}ms, lost 0, starved 12/2400 (0.5%), maxgap 181ms, reconnects 1`);
+    // #200: with the buffer's interpolation delay
+    expect(netSummary(p, { frames: 2400, starved: 12, maxGapMs: 181.4, delayMs: 117.6 }, 1)).toContain('maxgap 181ms, delay 118ms, reconnects 1');
   });
   it('says so before any sample or race, and fits the server\'s context value limit with the online state in front', () => {
     expect(netSummary(new PingMeter(), { frames: 0, starved: 0, maxGapMs: 0 })).toBe('rtt -ms, jitter -ms, lost 0, reconnects 0');
     const p = new PingMeter();
     feed(p, [9999, 1, 9999]);
     for (let i = 0; i < 99; i++) p.sent(1000 + i, 1e9 + i * PING_LOST_MS * 2);
-    const line = `available; ${netSummary(p, { frames: 999999999, starved: 999999999, maxGapMs: 99999999 }, 99999)}`;
+    const line = `available; ${netSummary(p, { frames: 999999999, starved: 999999999, maxGapMs: 99999999, delayMs: 250 }, 99999)}`;
     expect(line.length).toBeLessThanOrEqual(FEEDBACK_LIMITS.contextValueMax);
   });
 });
