@@ -19,7 +19,7 @@ function rng(seed: number): () => number {
  * Feed the buffer server snapshots every 50 ms (the server timer up to 10 ms late) arriving `base` + jitter(ms) later, in
  * order, and sample it every frame from `from` to `to` (local ms). Returns what each frame drew.
  */
-function drive(b: SnapBuffer, jitter: (t: number) => number, from: number, to: number, base = 40, lead: string | null = 'me') {
+function drive(b: SnapBuffer, jitter: (t: number) => number, from: number, to: number, base = 40, lead: string | null = 'me', hidden: (now: number) => boolean = () => false) {
   const r = rng(7);
   const arrivals: { tick: number; at: number }[] = [];
   let last = 0;
@@ -33,6 +33,7 @@ function drive(b: SnapBuffer, jitter: (t: number) => number, from: number, to: n
   let i = 0;
   for (let now = from; now < to; now += FRAME) {
     while (i < arrivals.length && arrivals[i].at <= now) { const a = arrivals[i++]; b.push(a.tick, a.at, snapAt(a.tick)); }
+    if (hidden(now)) continue;   // a hidden tab draws no frames (messages still arrive)
     const s0 = b.stats.starved;
     const at = b.sample(now, lead);
     if (!at) continue;
@@ -109,6 +110,43 @@ describe('SnapBuffer adaptive delay (#200)', () => {
     const fs = drive(b, (t) => (t > 10000 && t < 11500 ? 11500 - t : 0), 0, 20000);
     expect(b.stats.reanchors).toBe(1);
     for (let k = 1; k < fs.length; k++) expect(fs[k].other).toBeGreaterThanOrEqual(fs[k - 1].other);
+  });
+
+  it('after a long frame gap (a tab resumed mid-slew) it jumps straight to the target: no overshoot, never under the floor, no dry frames', () => {
+    const r = rng(13);
+    // jitter raises the delay, then the link turns clean and the clock is slewing back down when the tab is hidden for 10 s
+    const b = new SnapBuffer();
+    const fs = drive(b, (t) => (t > 5000 && t < 15000 ? r() * 120 : 0), 0, 30000, 40, 'me', (now) => now > 15500 && now < 25500);
+    const after = fs.filter((f) => f.now > 25500);
+    expect(after.length).toBeGreaterThan(200);
+    for (const f of after) {
+      expect(f.delay).toBeGreaterThanOrEqual(DELAY_MIN_MS - 1);
+      expect(f.delay).toBeLessThanOrEqual(DELAY_MAX_MS);
+    }
+    expect(after.filter((f) => f.starved)).toHaveLength(0);
+    for (let k = 1; k < fs.length; k++) expect(fs[k].other).toBeGreaterThanOrEqual(fs[k - 1].other);
+  });
+
+  it('a lone main-thread stall (a 300 ms frame, messages read late) does not raise the delay for the next 10 s', () => {
+    const b = new SnapBuffer();
+    // the page is busy from 10.0 to 10.3 s: no frame is drawn and every snapshot that arrived meanwhile is read at 10.3 s
+    const fs = drive(b, (sent) => (sent >= 9960 ? Math.max(0, 10300 - (sent + 40)) : 0), 0, 12000, 40, 'me', (now) => now > 10000 && now < 10300);
+    expect(b.stats.targetMs).toBe(DELAY_MIN_MS);
+    expect(fs.filter((f) => f.now > 10300 && f.starved).length).toBeLessThanOrEqual(1);
+  });
+
+  it('reports the delay within 0 and the cap, even while the drawn clock is far off (feedback line, online-check pattern)', () => {
+    // the server clock running at twice local time (the test-only time x2): the drawn clock lags and snaps
+    const b = new SnapBuffer();
+    const seen: number[] = [];
+    let tick = 0;
+    for (let now = 0, next = 0; now < 20000; now += FRAME) {
+      while (next <= now) { tick += 6; b.push(tick, next + 30, snapAt(tick)); next += 50; }
+      b.sample(now, 'me');
+      seen.push(b.stats.delayMs);
+    }
+    expect(Math.min(...seen)).toBeGreaterThanOrEqual(0);
+    expect(Math.max(...seen)).toBeLessThanOrEqual(DELAY_MAX_MS);
   });
 
   it('draws the local car (the lead) sooner on a clean link, never holding it more than the others', () => {
