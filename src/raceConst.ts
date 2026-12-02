@@ -3,6 +3,8 @@
 
 /** braking deceleration (m/s²) at full Brake: shared by every car, whatever its setup (src/race.ts) */
 export const BRAKE = 30;
+/** coasting deceleration (m/s²) with the throttle released: shared by every car, like BRAKE */
+export const COAST = 9;
 
 /** rear-end collision judging and stop-and-go penalty tuning */
 export const PEN = {

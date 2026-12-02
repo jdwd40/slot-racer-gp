@@ -8,6 +8,7 @@ import { STEP, blendPose, type Pose } from '../timing';
 import { CAR_DYNAMIC, type StaticKey } from './snapwire';
 import { DEFAULT_LENGTH, lengthForLaps } from '../raceLength';
 import { setupOr } from '../carSetup';
+import { slotStep } from '../carDrive';
 
 /**
  * A mirror race for a snapshot's roster, circuit and lap target. AI personas only matter to the server, so none are given.
@@ -99,8 +100,10 @@ export interface Motion { v: number; throttle: number; }
  * and `ok` is false where it is held instead (not racing on a lane, stopped or reversing, de-slotted, retired, countdown).
  */
 interface Lane { u: number; v: number; d: number; mode: string; ok: boolean; stop: number; }
+/** Where a car is drawn along its slot (#202): distance run, lateral offset and mode. */
+export interface Place { u: number; d: number; mode: string; }
 interface Entry { tick: number; at: number; poses: Map<DriverId, Pose>; motion: Map<DriverId, Motion>; lanes: Map<DriverId, Lane> | null; }
-/** How the drawn car is being corrected back onto the server's (#201): see SnapBuffer.place. */
+/** How the drawn car is being corrected back onto the server's (#201): see SnapBuffer.draw. */
 interface Corr {
   /** offset drawn ahead (+) along the slot and to the side, and how fast each closes (per ms) */
   eu: number; ed: number; ru: number; rd: number; since: number;
@@ -223,7 +226,12 @@ export class SnapBuffer {
   private readonly scratch = new Map<DriverId, Pose>();
   private readonly drawnMotion = new Map<DriverId, Motion>();
   private readonly corr = new Map<DriverId, Corr>();
+  private readonly shifted = new Map<DriverId, Pose>();
   private track: Track | null = null;
+  /** #202: each car's drawn place along its slot (server place, dead reckoning and correction offset), from the last sample */
+  private readonly placed = new Map<DriverId, Place>();
+  /** #202: the newest snapshot kept (its own car is where a local prediction starts from) */
+  newest: RaceSnapshot | null = null;
   stats: BufferStats = {
     received: 0, stale: 0, starved: 0, frames: 0, reanchors: 0, maxGapMs: 0, depth: 0, delayMs: 0, targetMs: 0,
     extrapolated: 0, held: 0, blends: 0, maxBlendM: 0, snaps: 0,
@@ -243,7 +251,25 @@ export class SnapBuffer {
   reset(): void {
     this.q = []; this.offset = null; this.lastAt = 0; this.need = []; this.fresh = 0;
     this.rtAt = null; this.lead = 0; this.shown = -Infinity; this.shownLead = -Infinity; this.out.clear(); this.scratch.clear(); this.drawnMotion.clear();
-    this.corr.clear(); this.track = null;
+    this.corr.clear(); this.track = null; this.placed.clear(); this.newest = null;
+  }
+
+  /** The clock offset (#200): local arrival time minus server time of the fastest recent snapshot (ms); null before one. */
+  get clock(): number | null { return this.offset; }
+
+  /** A car's drawn place along its slot on the last sample (#202); null when its snapshots carry none (an older server). */
+  place(id: DriverId): Readonly<Place> | null { return this.placed.get(id) ?? null; }
+
+  /**
+   * Move a car drawn by the last sample `du` further along its slot (#202: the local prediction's offset), on the track's
+   * own geometry, as the correction offset is (#201). Nothing for a car not placed on a slot.
+   */
+  shift(id: DriverId, du: number): void {
+    const p = this.placed.get(id), pose = this.out.get(id), T = this.track;
+    if (!p || !pose || !T || du === 0 || !ON_SLOT.has(p.mode)) return;
+    let o = this.shifted.get(id);
+    if (!o) { o = { x: 0, y: 0, z: 0, h: 0, roll: 0, pitch: 0 }; this.shifted.set(id, o); }
+    this.out.set(id, shiftPose(T, pose, p.u, p.d, du, 0, o));
   }
 
   /** How long ago (ms, local time `now`) the newest snapshot arrived: Infinity before the first (#177, motors fade on a stall). */
@@ -255,6 +281,7 @@ export class SnapBuffer {
     if (this.q.length && tick <= this.latestTick) { this.stats.stale++; return false; }
     if (this.lastAt) this.stats.maxGapMs = Math.max(this.stats.maxGapMs, at - this.lastAt);
     this.lastAt = at;
+    this.newest = snap;
     const prev = this.q.length ? ms(this.q[this.q.length - 1]) : null;
     const poses = new Map<DriverId, Pose>();
     const motion = new Map<DriverId, Motion>();
@@ -343,8 +370,8 @@ export class SnapBuffer {
 
   /**
    * Interpolated placement of every buffered car at local time `now`; null before the first snapshot. `lead` names the car
-   * drawn at the shorter lead delay (the local driver's; the seam a later local prediction replaces). The returned map, and
-   * `motion`, are reused by the next call.
+   * drawn at the shorter lead delay (the local driver's, which #202's prediction then moves: place, shift). The returned
+   * map, and `motion`, are reused by the next call.
    */
   sample(now: number, lead: DriverId | null = null): Map<DriverId, Pose> | null {
     if (!this.q.length) return null;
@@ -361,7 +388,7 @@ export class SnapBuffer {
     if (i > 0) this.q.splice(0, i);
     this.stats.depth = this.q.length;
     this.out.clear();
-    for (const id of last.poses.keys()) this.place(id, id === lead ? lt : rt, now);
+    for (const id of last.poses.keys()) this.draw(id, id === lead ? lt : rt, now);
     return this.out;
   }
 
@@ -369,7 +396,7 @@ export class SnapBuffer {
    * One car at server time `t` (drawn at local time `now`): between the two entries that bracket it; past the newest, dead
    * reckoned along its slot for up to EXTRAP_MS where allowed and held after that (#201); then moved by its correction offset.
    */
-  private place(id: DriverId, t: number, now: number): void {
+  private draw(id: DriverId, t: number, now: number): void {
     const q = this.q;
     let b = q.length;
     while (b > 0 && ms(q[b - 1]) > t) b--;
@@ -402,10 +429,13 @@ export class SnapBuffer {
       if (la && lb) { u = la.u + (lb.u - la.u) * alpha; d = la.d + (lb.d - la.d) * alpha; rate = (lb.u - la.u) / Math.max(1e-6, ms(B) - ms(A)); }
     }
     const T = this.track;
-    if (!lb || !T) { this.corr.delete(id); this.out.set(id, pose); return; }
+    if (!lb || !T) { this.corr.delete(id); this.placed.delete(id); this.out.set(id, pose); return; }
     const mode = la && !ON_SLOT.has(la.mode) ? la.mode : lb.mode;
     const c = this.correct(id, now, t, u + ahead, d, rate, mode, past);
     const du = ahead + c.eu;
+    let pl = this.placed.get(id);
+    if (!pl) { pl = { u: 0, d: 0, mode }; this.placed.set(id, pl); }
+    pl.u = u + du; pl.d = d + c.ed; pl.mode = mode;
     if (du === 0 && c.ed === 0) { this.out.set(id, pose); return; }
     let o = this.scratch.get(id);
     if (!o) { o = { x: 0, y: 0, z: 0, h: 0, roll: 0, pitch: 0 }; this.scratch.set(id, o); }
@@ -418,7 +448,7 @@ export class SnapBuffer {
     let u = l.u;
     for (let left = dt / 1000; left > 1e-9; left -= STEP) {
       const h = Math.min(left, STEP);
-      u += (l.v * h) / Math.max(0.3, 1 - T.curvature(u) * l.d);
+      u += slotStep(T, u, l.d, l.v, h);
       if (u >= l.stop) return l.stop - l.u;
     }
     return u - l.u;
