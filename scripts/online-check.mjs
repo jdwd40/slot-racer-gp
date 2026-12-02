@@ -583,8 +583,13 @@ async function connection(run, c) {
 
   // ---- deliberate reverse (keyboard): stop, keep holding Brake
   await a.page.keyboard.down('KeyS');
-  await waitFor(a.page, () => { const g = window.__game, p = g.race.car(g.localId); return p.revOn && p.v < -0.2; }, undefined, 6000).catch(() => null);
-  const rev = await read(a.page, () => { const g = window.__game, p = g.race.car(g.localId); return { revOn: p.revOn, v: +p.v.toFixed(2), chips: document.getElementById('h-chips').textContent }; });
+  // judged on the server's car: the mirror car's `v` is the drawn (delayed, #200) speed, which can still read 0 here.
+  // The values are the ones the wait saw, so a later step cannot change them before they are checked
+  let srv = null;
+  await waitUntil(() => { if (A.revOn && A.v < -0.2) srv = { revOn: A.revOn, v: +A.v.toFixed(2) }; return !!srv; }, 6000).catch(() => null);
+  // the HUD chip follows the snapshot that carries revOn: give it a moment to arrive
+  await waitFor(a.page, (s) => document.getElementById('h-chips').textContent.includes(s), str('hud.reverse'), 2000).catch(() => null);
+  const rev = { revOn: srv?.revOn ?? false, v: srv?.v ?? 0, chips: await read(a.page, () => document.getElementById('h-chips').textContent) };
   await a.page.keyboard.up('KeyS');
   await sleep(400);
   const revOff = A.revOn;
