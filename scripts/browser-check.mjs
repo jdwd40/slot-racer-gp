@@ -3173,6 +3173,18 @@ async function smoke(run, c) {
   // a VITE_ONLINE build asked the stub and says unavailable; a default build never contacts /api (online off)
   c.ok('Online state is off (default build) or unavailable from the stubbed /api/health, with no room server', (race.online?.state === 'off' && api.length === 0) || (race.online?.state === 'unavailable' && api.includes('/api/health')), { online: race.online, api });
   c.evidence.smoke = { titleMs: title.ms, raceMs, totalMs: Date.now() - t0 };
+  // #196: a phone's first visit to the production page (empty profile, touch, DPR 3) starts on Low, with Start Race on screen
+  const phone = await run.browser.newContext({ viewport: { width: 390, height: 844 }, deviceScaleFactor: 3, ...PHONE });
+  const pp = await phone.newPage();
+  pp.on('pageerror', (e) => errors.push(`phone pageerror: ${e.message}`));
+  await pp.route((u) => u.origin === origin && u.pathname.startsWith('/api/'), (route) => route.fulfill({ status: 200, contentType: 'application/json', body: JSON.stringify({ ok: false, stub: 'browser-check smoke' }) }));
+  await pp.goto(plain.href);
+  await waitFor(pp, () => window.__game && window.__game.screen === 'title');
+  await pp.locator('#o-start').tap();
+  await waitFor(pp, () => window.__game.screen === 'race' && !!document.querySelector('#app > canvas'));
+  const ph = await read(pp, () => { const cv = document.querySelector('#app > canvas'), gl = cv.getContext('webgl2') ?? cv.getContext('webgl'); return { preset: window.__game.preset, antialias: gl?.getContextAttributes()?.antialias ?? null, canvas: [cv.width, cv.height] }; });
+  c.ok('Phone first visit (390x844, DPR 3, touch): the production page starts on Low (no MSAA, half-resolution canvas) and Start Race reaches the race', ph.preset === 'low' && ph.antialias === false && ph.canvas[0] === 195, ph);
+  await phone.close();
   return { context, page, errors };
 }
 
@@ -3260,7 +3272,7 @@ async function memory(run, c) {
 /**
  * Fixed GPU costs per preset (#167), from what the renderer itself reports (__game.info: the context's antialias attribute,
  * shadowMap.enabled, the sun's castShadow and the shadow map it holds). Loaded at Low: no MSAA and no shadow map. Picked up to
- * Balanced in the session: the 2048² shadow map comes back at once, MSAA stays off until the next load. Back and forth, the
+ * Balanced in the session: the 2048² shadow map comes back at once, MSAA stays off until the next race start. Back and forth, the
  * shadow map is freed each time and the texture count returns to Low's. Loaded at Balanced or High: MSAA and 2048² shadows.
  */
 async function gfxcost(run, c) {
@@ -3284,7 +3296,7 @@ async function gfxcost(run, c) {
     toggles.push({ on, off });
   }
   const on0 = toggles[0].on;
-  c.ok('Low to Balanced in the session: the 2048² shadow map is back at once; MSAA stays off until the next load', toggles.every((t) => t.on.shadows && t.on.castShadow && t.on.shadowMap?.join() === '2048,2048' && t.on.antialias === false), toggles.map((t) => t.on));
+  c.ok('Low to Balanced in the session: the 2048² shadow map is back at once; MSAA stays off until the next race start (#196; the next load before)', toggles.every((t) => t.on.shadows && t.on.castShadow && t.on.shadowMap?.join() === '2048,2048' && t.on.antialias === false), toggles.map((t) => t.on));
   c.ok('Back to Low: the shadow map is freed each time', toggles.every((t) => !t.off.shadows && !t.off.castShadow && t.off.shadowMap === null), toggles.map((t) => t.off));
   c.ok('Switching back and forth leaks no textures: Low returns to its count and Balanced is the same each time', toggles.every((t) => t.off.textures === low.textures && t.on.textures === on0.textures) && on0.textures > low.textures, { low: low.textures, toggles: toggles.map((t) => [t.on.textures, t.off.textures]) });
   c.ok('No page errors at Low', s.errors.length === 0, s.errors);
@@ -3300,7 +3312,140 @@ async function gfxcost(run, c) {
     c.ok(`Loaded at ${preset}: MSAA and the 2048² shadow map, as before #167`, x.antialias === true && x.shadows && x.castShadow && x.shadowMap?.join() === '2048,2048', x);
     c.ok(`No page errors at ${preset}`, last.errors.length === 0, last.errors);
   }
-  return last;
+  await last.context.close();
+  return gfxphone(run, c);
+}
+
+/**
+ * #196, phones and the automatic switch: an automatic switch to Low mid-race keeps the race's renderer, and the next race start
+ * rebuilds the view without MSAA (one canvas, the same live WebGL objects every time: no leak); a phone's first visit starts
+ * on Low with the automatic-Low notice and Undo on the title (Start Race still on screen), and a saved choice wins; panels
+ * have no backdrop blur on a coarse pointer.
+ */
+async function gfxphone(run, c) {
+  const page0 = async (opts, seed) => {
+    const context = await run.browser.newContext(opts);
+    const page = await context.newPage();
+    page.setDefaultTimeout(30000);
+    const errors = [];
+    page.on('pageerror', (e) => errors.push(`pageerror: ${e.message}`));
+    page.on('console', (m) => { if (m.type() === 'error') errors.push(`console: ${m.text()}`); });
+    await page.addInitScript(glCounter);
+    if (seed) await page.addInitScript((f) => { if (sessionStorage.getItem('qa-seeded')) return; sessionStorage.setItem('qa-seeded', '1'); for (const [k, v] of Object.entries(f)) localStorage.setItem(k, v); }, seed);
+    await page.addInitScript(instrument, { seed: SEED });
+    await page.goto(withQa(run.url));
+    await page.waitForFunction(booted);
+    await page.evaluate(scriptedTime);
+    return { context, page, errors };
+  };
+  const live = (page) => read(page, () => { const g = window.__gl; return { Texture: g.Texture, Framebuffer: g.Framebuffer, Renderbuffer: g.Renderbuffer, Buffer: g.Buffer, canvases: document.querySelectorAll('#app > canvas').length, info: window.__game.info(), preset: window.__game.preset }; });
+  const race = async (page) => {
+    await read(page, () => { window.__game.showTitle(); window.__game.startSession('race'); window.__game.advance(3); window.__qa.noStall(); });
+    await waitFor(page, () => window.__game.screen === 'race' && window.__game.view3d === 'ready');
+    await frames(page, 4);
+  };
+
+  // a desktop page at Balanced with no record (eligible): a steady 60 ms clock reads as under 30 FPS (and over the old 50 ms)
+  const a = await page0({ viewport: { width: 960, height: 540 } }, { 'srgp.graphics': 'balanced' });
+  {
+    const { page } = a;
+    await race(page);
+    const first = await live(page);
+    await read(page, () => { window.__gl.vclock = 60; });
+    await waitFor(page, () => window.__game.preset === 'low', undefined, 120000);
+    await read(page, () => { window.__gl.vclock = 0; });
+    await frames(page, 3);
+    const mid = { ...(await live(page)), toast: await toast(page), auto: await read(page, () => localStorage.getItem('srgp.gfxAuto')) };
+    c.ok('Under 30 FPS (60 ms frames) at Balanced: switched to Low mid-race with the notice; this race keeps its renderer (MSAA on, same canvas)', first.info.antialias === true && mid.preset === 'low' && mid.auto === 'switched:balanced' && mid.toast === STRINGS['gfx.autoLow'] && mid.info.antialias === true && mid.canvases === 1 && !mid.info.shadows, { first: first.info, mid });
+    // three race starts after it: the first rebuilds the view without MSAA, the others keep it; nothing accumulates
+    const views = [];
+    for (let i = 0; i < 3; i++) { await race(page); views.push(await live(page)); }
+    c.ok('The next race start rebuilds the view without MSAA (auto-Low now costs what a chosen Low does), with one canvas', views.every((v) => v.info.antialias === false && v.canvases === 1 && v.preset === 'low' && v.info.calls > 0), views.map((v) => ({ aa: v.info.antialias, canvases: v.canvases, calls: v.info.calls })));
+    // a chosen preset change follows at the next race start too, both ways, and every rebuilt Low view holds the same GL objects
+    const cycles = [];
+    for (let i = 0; i < 3; i++) {
+      await read(page, () => window.__game.showTitle());
+      await pickSetting(page, '[data-preset="balanced"]');
+      await race(page);
+      const on = await live(page);
+      await read(page, () => window.__game.showTitle());
+      await pickSetting(page, '[data-preset="low"]');
+      await race(page);
+      cycles.push({ on, off: await live(page) });
+    }
+    c.ok('A chosen Balanced or Low takes its MSAA at the next race start, one canvas each time', cycles.every((x) => x.on.info.antialias === true && x.off.info.antialias === false && x.on.canvases === 1 && x.off.canvases === 1), cycles.map((x) => [x.on.info.antialias, x.off.info.antialias]));
+    // live counts are created less deleted, and a lost context frees what it held without delete calls: each teardown leaves
+    // three.js's own per-renderer objects in the counts (at most 5 textures and 3 framebuffers, as rendercost measures), two
+    // teardowns a cycle. Anything of the scene that leaked would make the step grow or show as a renderbuffer or buffers.
+    const offs = cycles.map((x) => x.off), step = offs.slice(1).map((v, i) => [v.Texture - offs[i].Texture, v.Framebuffer - offs[i].Framebuffer, v.Renderbuffer - offs[i].Renderbuffer]);
+    c.ok('Rebuilds leak nothing: per Balanced/Low cycle the live counts grow only by two lost contexts\' three.js residue, the same each time; buffers and the renderer\'s textures stay level', step.every((d) => d.join() === step[0].join() && d[0] <= 10 && d[1] <= 6 && d[2] === 0) && offs.every((v) => Math.abs(v.Buffer - offs[0].Buffer) <= 60 && v.info.textures === offs[0].info.textures), { step, lows: offs.map((v) => [v.Texture, v.Framebuffer, v.Renderbuffer, v.Buffer, v.info.textures, v.info.geometries]) });
+    c.ok('No page errors across the switch and rebuilds', a.errors.length === 0, a.errors);
+  }
+  await a.context.close();
+
+  // a phone's first visit (coarse pointer, DPR 3, empty profile): Low from the start, recorded as the automatic switch
+  const phone = { viewport: { width: 390, height: 844 }, deviceScaleFactor: 3, ...PHONE };
+  const b = await page0(phone);
+  {
+    const { page } = b;
+    await frames(page, 2);
+    const t = await read(page, () => {
+      const on = (id) => { const e = document.getElementById(id); if (!e) return null; e.scrollIntoView({ block: 'nearest' }); const r = e.getBoundingClientRect(); return { inView: r.y >= 0 && r.bottom <= innerHeight, top: document.elementFromPoint(r.x + r.width / 2, r.y + r.height / 2)?.closest('button')?.id ?? null }; };
+      const card = document.querySelector('.overlay.show .card'); const undo = on('o-gfx-undo'); if (card) card.scrollTop = 0;
+      return { preset: window.__game.preset, info: window.__game.info(), auto: localStorage.getItem('srgp.gfxAuto'), saved: localStorage.getItem('srgp.graphics'), settings: document.getElementById('o-settings')?.getAttribute('aria-expanded'), note: document.querySelector('.auto-note')?.textContent ?? null, undo, start: on('o-start') };
+    });
+    await page.screenshot({ path: path.join(run.out, 'gfxcost-phone-first-visit.png') });
+    c.ok('Phone first visit (390x844, DPR 3, touch): starts on Low with no MSAA and no shadows, saved as the automatic switch from Balanced', t.preset === 'low' && t.info.antialias === false && !t.info.shadows && t.auto === 'switched:balanced' && t.saved === 'low', t);
+    c.ok('Phone first visit: the title opens Settings with the automatic-Low notice and its Undo, and Start Race is still reachable and on top', t.settings === 'true' && t.note === STRINGS['gfx.autoLow'] && t.undo?.top === 'o-gfx-undo' && t.start?.top === 'o-start', t);
+    const blur = await read(page, () => ['.panel', '.specbar'].map((sel) => { const e = document.querySelector(sel); return e ? getComputedStyle(e).backdropFilter : null; }));
+    c.ok('Coarse pointer: HUD panels and the spectator bar have no backdrop blur', blur.every((x) => x === 'none'), blur);
+    // #196: once per device. The second load leaves Settings folded; the notice and Undo are still inside it
+    await page.reload();
+    await page.waitForFunction(booted);
+    await frames(page, 2);
+    const again = await read(page, () => ({ preset: window.__game.preset, settings: document.getElementById('o-settings')?.getAttribute('aria-expanded'), seen: localStorage.getItem('srgp.gfxAutoSeen') }));
+    await page.click('#o-settings');
+    again.undo = await page.locator('#o-gfx-undo').isVisible();
+    again.note = await read(page, () => document.querySelector('.auto-note')?.textContent ?? null);
+    c.ok('Phone, second load: still Low, Settings does not open by itself (seen once), and the notice and Undo are inside Settings', again.preset === 'low' && again.settings === 'false' && again.seen === '1' && again.undo && again.note === STRINGS['gfx.autoLow'], again);
+    await page.click('#o-gfx-undo');
+    await race(page);
+    const u = await live(page);
+    c.ok('Undo on the phone: back to Balanced, the player\'s choice (manual), and the next race start has MSAA again', u.preset === 'balanced' && u.info.antialias === true && u.canvases === 1 && await read(page, () => localStorage.getItem('srgp.gfxAuto')) === 'manual', u);
+    await page.reload();
+    await page.waitForFunction(booted);
+    c.ok('After a reload the phone keeps the player\'s Balanced', await read(page, () => window.__game.preset) === 'balanced');
+    c.ok('No page errors on the phone', b.errors.length === 0, b.errors);
+  }
+  await b.context.close();
+
+  // a saved choice wins on a phone: a stored preset with or without a record (pre-#66), and a coarse pointer at DPR 1 is not a phone
+  const kept = [];
+  for (const [seed, dpr] of [[{ 'srgp.graphics': 'balanced', 'srgp.gfxAuto': 'manual' }, 3], [{ 'srgp.graphics': 'high' }, 3], [null, 1]]) {
+    const x = await page0({ ...phone, deviceScaleFactor: dpr }, seed);
+    kept.push({ seed, dpr, preset: await read(x.page, () => window.__game.preset), auto: await read(x.page, () => localStorage.getItem('srgp.gfxAuto')), errors: x.errors.length });
+    await x.context.close();
+  }
+  c.ok('A saved choice always wins on a phone, and DPR 1 touch is not a phone: Balanced, High and Balanced, nothing recorded for them', kept[0].preset === 'balanced' && kept[0].auto === 'manual' && kept[1].preset === 'high' && kept[1].auto === null && kept[2].preset === 'balanced' && kept[2].auto === null && kept.every((k) => k.errors === 0), kept);
+
+  // the #66 automatic switch on a device from before #196 (record, no seen flag): Settings opens on the first load only
+  const e = await page0({ viewport: { width: 1280, height: 800 } }, { 'srgp.gfxAuto': 'switched:balanced', 'srgp.graphics': 'low' });
+  const opened = async () => { await frames(e.page, 2); return read(e.page, () => ({ settings: document.getElementById('o-settings')?.getAttribute('aria-expanded'), seen: localStorage.getItem('srgp.gfxAutoSeen'), undo: !!document.getElementById('o-gfx-undo') })); };
+  const loads = [await opened()];
+  await read(e.page, () => { window.__game.startSession('race'); window.__game.advance(1); });
+  await waitFor(e.page, () => window.__game.screen === 'race');
+  await read(e.page, () => window.__game.showTitle());
+  loads.push(await opened());
+  await e.page.reload();
+  await e.page.waitForFunction(booted);
+  loads.push(await opened());
+  c.ok('Automatic switch (#66): the first title opens Settings with the notice; back from a race it is folded again, and a second load does not open it; Undo still in Settings', loads[0].settings === 'true' && loads[0].undo && loads[0].seen === '1' && loads.slice(1).every((x) => x.settings === 'false' && x.undo) && e.errors.length === 0, loads);
+  await e.context.close();
+
+  // a desktop pointer keeps the blur
+  const d = await page0({ viewport: { width: 960, height: 540 } });
+  c.ok('Fine pointer: HUD panels keep their backdrop blur', await read(d.page, () => getComputedStyle(document.querySelector('.panel')).backdropFilter) === 'blur(4px)');
+  return d;
 }
 
 /** Runs in the page before the game (#187): live WebGL object counts (created less deleted) and minimap canvas redraws. */

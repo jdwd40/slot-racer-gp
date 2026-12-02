@@ -14,8 +14,8 @@ import { t } from './i18n';
 import * as R from './records';
 import { GhostRecorder, GhostPlayer } from './ghost';
 import { FixedStepper, STEP, MAX_GAP, Pose, PoseBuffer } from './timing';
-import { PresetId, pixelRatioFor, savedPreset, savePreset } from './graphics';
-import { AutoQuality } from './autoQuality';
+import { PresetId, pixelRatioFor, presetFor, savedPreset, savePreset } from './graphics';
+import { AutoQuality, isPhone } from './autoQuality';
 import { NetSession, loadSeat, refusalText, type Conn, type ResultView, type EndReason } from './net/session';
 import { AccountClient, accountKey, type AuthState } from './net/account';
 import { SnapBuffer, applySnapshot, localEvent, mirrorRace } from './net/mirror';
@@ -45,9 +45,10 @@ const app = document.getElementById('app')!;
 /** The game's box: the canvas, HUD and menus all fill it, so they cannot drift apart. CSS sizes it to the dynamic viewport. */
 const viewSize = (out = { w: 0, h: 0 }): { w: number; h: number } => { out.w = app.clientWidth || window.innerWidth; out.h = app.clientHeight || window.innerHeight; return out; };
 let vp = viewSize();
-let preset = savedPreset();
-// watches the first seconds of each race and drops to Low once on a device that cannot keep up (#66, src/autoQuality.ts)
-const autoQuality = new AutoQuality((() => { try { return window.localStorage; } catch { return null; } })());
+// watches the first seconds of each race and drops to Low once on a device that cannot keep up (#66, src/autoQuality.ts);
+// a phone's first visit starts on Low (#196)
+const autoQuality = new AutoQuality((() => { try { return window.localStorage; } catch { return null; } })(), isPhone(window.matchMedia('(pointer: coarse)').matches, window.devicePixelRatio));
+let preset: PresetId = autoQuality.startLow ? 'low' : savedPreset();
 let dpr = window.devicePixelRatio;
 
 /**
@@ -119,7 +120,7 @@ function rebuildVisuals(): void {
   view?.rebuildCars(race, isMe, bayPaint);
 }
 rebuildVisuals();
-function setRace(r: Race): void { endSpectate(); myDoneT = null; race = r; autoQuality.beginRace(); view?.resetArrows(); lastCrossed = 0; poseBuf.reset(race.cars); stepper.rebase(); rebuildVisuals(); }
+function setRace(r: Race): void { endSpectate(); myDoneT = null; race = r; matchMsaa(); autoQuality.beginRace(); view?.resetArrows(); lastCrossed = 0; poseBuf.reset(race.cars); stepper.rebase(); rebuildVisuals(); }
 
 // practice ghost + records
 const recorder = new GhostRecorder();
@@ -519,7 +520,7 @@ function updateCamera(dt: number, p: Pose, look: 'follow' | 'full' = camMode, v 
 }
 
 /**
- * Size everything to the game's box, display and preset. Only the drawing buffer and the shadows vary by preset (MSAA is fixed at load, #167): CSS size, aspect and HUD do not.
+ * Size everything to the game's box, display and preset. Only the drawing buffer and the shadows vary by preset (MSAA follows at the next race start, #196): CSS size, aspect and HUD do not.
  * The race carries on.
  */
 function fitRenderer(): void {
@@ -1262,6 +1263,8 @@ function loadView(): Promise<void> {
 }
 /** Diagnostics (#187, __game.disposeView): tear the 3D view down and free its GPU resources; loadView() builds a fresh one. */
 function disposeView(): { geometries: number; textures: number } | null { if (!view) return null; const left = view.dispose(); view = null; viewLoading = null; viewState = 'loading'; return left; }
+/** A race start (#196): MSAA is fixed when a renderer is made, so a view whose MSAA the preset no longer wants (an automatic or chosen switch) is rebuilt */
+function matchMsaa(): void { if (!view || view.antialias === presetFor(preset).antialias) return; const V = view.constructor as typeof View3D; disposeView(); try { attachView(new V(app, vp, pixelRatioFor(preset, dpr), preset)); } catch { void loadView(); } }
 /** The 3D view is built: it draws the current circuit, race, ghost and camera from now on, and a waiting start goes ahead. */
 function attachView(v: View3D): void {
   view = v;
