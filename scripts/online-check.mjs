@@ -172,6 +172,8 @@ async function joinRoom(s, name, code) {
 
 /** Drive several browsers at once, each with its own keys or fingers, until each reaches `until`. */
 const PACE = 0.72;
+/** #202: the own-car prediction check needs at least this page frame rate (frame gaps well under the 300 ms jump) */
+const PRED_MIN_FPS = 10;
 /** frames per second drawn by each page in the multi-page races (harness cap, see openPage) */
 const CAP = 4;
 /** pace of the scripted drivers in the representative race (real time, so they stay within the finish window of the AI) */
@@ -530,7 +532,7 @@ async function connection(run, c) {
   // ---- responsiveness: press-to-drawn time and snapshot buffer, ordinary then induced latency, then a stall
   const measure = async (label) => {
     await read(a.page, () => { window.__lat.net = []; window.__lat.drawn = []; });
-    const t0 = await read(a.page, () => ({ ...window.__game.net.buf }));
+    const t0 = await read(a.page, () => ({ ...window.__game.net.buf })), p0 = await read(a.page, () => ({ ...window.__game.net.pred }));
     const w0 = Date.now();
     for (let k = 0; k < 8; k++) {
       await driveFor(a, 1200);
@@ -540,10 +542,12 @@ async function connection(run, c) {
       await a.page.keyboard.down('KeyS'); await sleep(350); await a.page.keyboard.up('KeyS');
       await sleep(250);
     }
-    const r = await read(a.page, () => ({ net: window.__lat.net, drawn: window.__lat.drawn, buf: { ...window.__game.net.buf }, lag: window.__game.net.lagMs, stateFrames: { n: window.__lat.stateN, avgBytes: Math.round(window.__lat.stateBytes / Math.max(1, window.__lat.stateN)) } }));
+    const r = await read(a.page, () => ({ net: window.__lat.net, drawn: window.__lat.drawn, buf: { ...window.__game.net.buf }, pred: { ...window.__game.net.pred }, lag: window.__game.net.lagMs, stateFrames: { n: window.__lat.stateN, avgBytes: Math.round(window.__lat.stateBytes / Math.max(1, window.__lat.stateN)) } }));
     const stat = (xs) => { const v = [...xs].sort((x, y) => x - y); const q = (p) => (v.length ? v[Math.min(v.length - 1, Math.floor(p * v.length))] : null); return { n: v.length, median: q(0.5), p90: q(0.9), max: v.at(-1) ?? null }; };
     const frames = r.buf.frames - t0.frames, wall = (Date.now() - w0) / 1000;
-    const out = { label, toServerState: stat(r.net), toDrawnFrame: stat(r.drawn), fps: +(frames / wall).toFixed(1), starvedFrames: r.buf.starved - t0.starved, frames, reanchors: r.buf.reanchors - t0.reanchors, maxGapMs: Math.round(r.buf.maxGapMs), depth: r.buf.depth, staleSnaps: r.buf.stale - t0.stale, stateFrames: r.stateFrames };
+    const out = { label, toServerState: stat(r.net), toDrawnFrame: stat(r.drawn), fps: +(frames / wall).toFixed(1), starvedFrames: r.buf.starved - t0.starved, frames, reanchors: r.buf.reanchors - t0.reanchors, maxGapMs: Math.round(r.buf.maxGapMs), depth: r.buf.depth, staleSnaps: r.buf.stale - t0.stale, stateFrames: r.stateFrames,
+      // #202: frames the own car was drawn from its prediction, re-seed error (m), largest offset drawn (m), held from stepping back
+      pred: { frames: r.pred.frames - p0.frames, predicted: r.pred.predicted - p0.predicted, reseeds: r.pred.reseeds - p0.reseeds, errMax: +r.pred.errMax.toFixed(2), leadMax: +r.pred.leadMax.toFixed(2), held: r.pred.held - p0.held, snaps: r.pred.snaps - p0.snaps } };
     run.evidence.latency = [...(run.evidence.latency ?? []), out];
     return out;
   };
@@ -553,6 +557,12 @@ async function connection(run, c) {
   P.delayMs = 60; P.jitterMs = 30;
   const m1 = await measure('+60 ms each way, 0-30 ms jitter');
   c.ok('Browser, +60 ms/0-30 ms jitter: presses confirmed, buffer bounded, no stale snapshot applied (diagnostic)', m1.toServerState.n >= 4 && m1.depth <= 24 && m1.staleSnaps === 0, m1);
+  // #202: the own car is drawn from its local prediction while it races, re-seeded from the snapshots, its offset bounded.
+  // Judged only at PRED_MIN_FPS or more: below that most frame gaps near the 300 ms jump and the link reads as stale, so
+  // falling back (and jumping) is the designed behaviour on a slow software-rendered page, not a defect
+  const predCheck = 'Own-car prediction: in use while driving under induced latency, re-seeded from snapshots, offset bounded (no snap)';
+  if (m1.fps >= PRED_MIN_FPS) c.ok(predCheck, m1.pred.predicted > m1.pred.frames * 0.3 && m1.pred.reseeds > 20 && m1.pred.leadMax < 6 && m1.pred.snaps === 0, { fps: m1.fps, ...m1.pred });
+  else c.unavailable(predCheck, `page drew at ${m1.fps} fps, under ${PRED_MIN_FPS}: prediction falls back by design there (${JSON.stringify(m1.pred)})`);
   P.delayMs = 0; P.jitterMs = 0;
   const rt0 = A.raceTime ?? room.race.raceTime;
   const laps0 = await read(a.page, () => window.__game.race.car(window.__game.localId).lapsDone);

@@ -19,6 +19,7 @@ import { AutoQuality, isPhone } from './autoQuality';
 import { NetSession, loadSeat, refusalText, type Conn, type ResultView, type EndReason } from './net/session';
 import { AccountClient, accountKey, type AuthState } from './net/account';
 import { SnapBuffer, applyMotion, applySnapshot, localEvent, mirrorRace } from './net/mirror';
+import { OwnPredictor } from './net/predict';
 import { LIVERIES as NET_LIVERIES, type AwardsView, type CareerStats, type ChampionshipTag, type LiveryId, type PublicRoom, type ServerMsg } from './net/protocol';
 import type { RaceSnapshot, WireEvent } from './race';
 import type { SocketCtor } from './net/client';
@@ -629,6 +630,8 @@ let net: NetSession | null = null;
 let netRaceId: string | null = null;
 /** #200: cars are drawn behind the newest snapshot by a delay adapted to the measured arrival jitter (80-250 ms) */
 const netBuf = new SnapBuffer();
+/** #202: this browser's own car predicted from its own pedals, drawn on the same clock as the rest */
+const netPred = new OwnPredictor();
 /** #199: the ping / connection-quality dot in the online race HUD and lobby */
 const netQ = new NetIndicator();
 let netNotice = '';
@@ -813,7 +816,7 @@ function onNetRoom(r: PublicRoom): void {
 
 /** Back from a race to the room: local view state only. */
 function leaveNetRace(): void {
-  netRaceId = null; netResult = null; netBuf.reset(); netTick = -1;
+  netRaceId = null; netResult = null; netBuf.reset(); netPred.reset(); netTick = -1;
 }
 
 function onNetState(m: Extract<ServerMsg, { t: 'state' }>, at: number): void {
@@ -1012,8 +1015,9 @@ let bannerMemo = '';
 function sendHeld(): void {
   if (!net || !netRaceId) return;
   // spectating (#135) sends nothing held: the heartbeat keeps the seat, with neutral pedals for the driver's own finished car
-  const drive = driving();
-  net.setHeld(drive && input.held('throttle'), drive && input.held('brake'));
+  const drive = driving(), up = drive && input.held('throttle'), down = drive && input.held('brake');
+  net.setHeld(up, down);
+  netPred.held(performance.now(), up, down);
 }
 input.onChange = sendHeld;
 
@@ -1210,7 +1214,9 @@ function frame(now: number): void {
     // online: never simulated here. This browser's pedals go to the server (sendHeld); cars are drawn from buffered snapshots
     sendHeld();
     // #200: the local car at the shorter lead delay; speed and pedal (sound, HUD) as drawn, not as newest received
-    const at = netBuf.sample(performance.now(), localId);
+    // #202: the own car then moves (and sounds) with this page's own pedals at once, from a prediction of the server's car
+    const pnow = performance.now(), at = netBuf.sample(pnow, localId);
+    netPred.frame(pnow, netBuf, localId, me().setup, net.client.pings.srtt);
     applyMotion(race, netBuf);
     poses = poseBuf.sampled(race.cars, at);
   } else {
@@ -1360,6 +1366,6 @@ function qaNetResult(r: ResultView, meId: string, pbBests?: CareerStats['bests']
 }
 
 // the full hook only in a dev server, a VITE_QA build or with ?qa=1; a default (production) build gets a minimal read-only one (#146)
-installGameHook(window, hookLevel(import.meta.env, location.search), () => ({ get online() { return online; }, get auth() { return { state: accounts.auth.state, busy: accounts.busy, displayName: accounts.account?.displayName ?? null }; }, get net() { return net && { conn: net.conn, me: net.me, room: net.room, result: net.result, reconnects: net.reconnects, tick: netTick, lagMs: netLag, buf: netBuf.stats, ping: { srtt: net.client.pings.srtt, jitter: net.client.pings.jitter, samples: net.client.pings.samples, lost: net.client.pings.lost, level: netQ.level }, summary: netSummary(net.client.pings, netBuf.stats, net.reconnects), raceId: netRaceId, held: net.client.held, ctlSeq: net.client.ctlSeq, actSeq: net.client.actSeq }; }, netDrop: () => net?.client.ws?.close(4000, 'qa drop'), qaNetLobby, qaNetResult, qaOnline, get race() { return race; }, T, R, applyTrack, startSession, showTitle, get mode() { return mode; }, get preset() { return preset; }, get touchMode() { return touchMode; }, setTouchMode, input, get audio() { return sfx.ctx?.state ?? null; }, get muted() { return sfx.muted; }, get sound() { return sfx.levels(); }, suspendAudio: () => sfx.ctx?.suspend(), get champ() { return champ; }, get raceLen() { return raceLen; }, get carSetup() { return carSetupId; }, get bays() { return bayPaint; }, get ghost() { return ghost; }, get pbMs() { return pbMs; }, get screen() { return screen; }, get view() { return camMode; }, get aspect() { return view ? view.camera.aspect : vp.w / vp.h; }, get mini() { return { w: hud.mW, h: hud.mH }; }, stepper, advance: (sec: number) => { for (let t = 0; t < sec && simulating(); t += STEP) tick(STEP); }, setView: (m: 'follow' | 'full') => { camMode = m; }, zoom: (span: number) => { camMode = 'follow'; followSpan = span; curSpan = span; }, snapCam: () => { const p = me(); camLead.set(0, 0); camTarget.set(p.x, 0, -p.y); }, get marker() { return view?.marker ?? null; }, get localId() { return localId; }, get spec() { return { active: spec.active, target: spec.target, whole: spec.whole, doneT: myDoneT }; }, setLocalSlot: (n: number) => { localSlot = Math.max(0, Math.min(DRIVERS.length - 1, Math.floor(n))); }, get camTarget() { return { x: camTarget.x, z: camTarget.z }; }, get motorMix() { return motorMix; }, get arrows() { return view && { lane: view.laneArrow, pit: view.pitArrow }; }, info: () => view?.info() ?? null, get view3d() { return viewState; }, loadView, disposeView }), { screen: () => screen, online: () => online, preset: () => preset, mode: () => mode });
+installGameHook(window, hookLevel(import.meta.env, location.search), () => ({ get online() { return online; }, get auth() { return { state: accounts.auth.state, busy: accounts.busy, displayName: accounts.account?.displayName ?? null }; }, get net() { return net && { conn: net.conn, me: net.me, room: net.room, result: net.result, reconnects: net.reconnects, tick: netTick, lagMs: netLag, buf: netBuf.stats, ping: { srtt: net.client.pings.srtt, jitter: net.client.pings.jitter, samples: net.client.pings.samples, lost: net.client.pings.lost, level: netQ.level }, summary: netSummary(net.client.pings, netBuf.stats, net.reconnects), pred: { ...netPred.stats, active: netPred.active, offset: netPred.offset }, raceId: netRaceId, held: net.client.held, ctlSeq: net.client.ctlSeq, actSeq: net.client.actSeq }; }, netDrop: () => net?.client.ws?.close(4000, 'qa drop'), qaNetLobby, qaNetResult, qaOnline, get race() { return race; }, T, R, applyTrack, startSession, showTitle, get mode() { return mode; }, get preset() { return preset; }, get touchMode() { return touchMode; }, setTouchMode, input, get audio() { return sfx.ctx?.state ?? null; }, get muted() { return sfx.muted; }, get sound() { return sfx.levels(); }, suspendAudio: () => sfx.ctx?.suspend(), get champ() { return champ; }, get raceLen() { return raceLen; }, get carSetup() { return carSetupId; }, get bays() { return bayPaint; }, get ghost() { return ghost; }, get pbMs() { return pbMs; }, get screen() { return screen; }, get view() { return camMode; }, get aspect() { return view ? view.camera.aspect : vp.w / vp.h; }, get mini() { return { w: hud.mW, h: hud.mH }; }, stepper, advance: (sec: number) => { for (let t = 0; t < sec && simulating(); t += STEP) tick(STEP); }, setView: (m: 'follow' | 'full') => { camMode = m; }, zoom: (span: number) => { camMode = 'follow'; followSpan = span; curSpan = span; }, snapCam: () => { const p = me(); camLead.set(0, 0); camTarget.set(p.x, 0, -p.y); }, get marker() { return view?.marker ?? null; }, get localId() { return localId; }, get spec() { return { active: spec.active, target: spec.target, whole: spec.whole, doneT: myDoneT }; }, setLocalSlot: (n: number) => { localSlot = Math.max(0, Math.min(DRIVERS.length - 1, Math.floor(n))); }, get camTarget() { return { x: camTarget.x, z: camTarget.z }; }, get motorMix() { return motorMix; }, get arrows() { return view && { lane: view.laneArrow, pit: view.pitArrow }; }, info: () => view?.info() ?? null, get view3d() { return viewState; }, loadView, disposeView }), { screen: () => screen, online: () => online, preset: () => preset, mode: () => mode });
 // the playtest Feedback button and report form (src/feedback/, docs/feedback.md)
 installFeedback({ screen: () => screen, mode: () => mode, track: () => T.DEF.id, preset: () => preset, touch: () => touchMode, online: () => (net ? `${online.state}; ${netSummary(net.client.pings, netBuf.stats, net.reconnects)}` : online.state), overlay });
