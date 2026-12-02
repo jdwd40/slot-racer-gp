@@ -10,6 +10,11 @@ import { DEFAULT_PRESET, GRAPHICS_KEY, PRESETS, PresetId } from './graphics';
 
 /** Per-device record of the automatic switch: `switched:<preset it replaced>` or `manual`. */
 export const AUTO_KEY = 'srgp.gfxAuto';
+/**
+ * `1` once the title has opened Settings by itself for the automatic-Low notice (#196): it does so once per device, not on every
+ * load. A key of its own, so a page from before #196 still reads `srgp.gfxAuto` as it always did.
+ */
+export const SEEN_KEY = 'srgp.gfxAutoSeen';
 /** Wall time of racing frames sampled at the start of each race before deciding. */
 export const WINDOW_MS = 5000;
 /**
@@ -58,6 +63,8 @@ export class AutoQuality {
   private decided = false;
   /** a first visit on a phone: start on Low, whatever savedPreset() says (storage may be unavailable) */
   readonly startLow: boolean = false;
+  /** the title has shown the automatic-Low notice by opening Settings (SEEN_KEY) */
+  private seen = false;
 
   /**
    * `store` is localStorage or a double; null, or one that throws, makes the record last this page only.
@@ -67,6 +74,7 @@ export class AutoQuality {
    */
   constructor(private readonly store: Storage | null, phone = false) {
     const v = this.read(AUTO_KEY);
+    this.seen = this.read(SEEN_KEY) === '1';
     if (v === null && phone && this.read(GRAPHICS_KEY) === null) {
       this.startLow = true; this.st = 'switched'; this.from = DEFAULT_PRESET;
       this.write(`switched:${DEFAULT_PRESET}`);
@@ -88,6 +96,18 @@ export class AutoQuality {
   /** The preset an undo returns to, while the automatic switch is in force and `current` is still its Low. */
   undoTarget(current: PresetId): PresetId | null {
     return this.st === 'switched' && current === 'low' && this.from && this.from !== 'low' ? this.from : null;
+  }
+
+  /**
+   * The title should open Settings by itself to show the notice and its Undo: the switch is in force on `current` and the notice
+   * has never been shown on this device. Once only (#196); the notice and Undo stay in Settings after that.
+   */
+  noticeDue(current: PresetId): boolean { return !this.seen && this.undoTarget(current) !== null; }
+
+  /** The title opened Settings for the notice: not again, on this or any later load. */
+  noticeShown(): void {
+    this.seen = true;
+    this.write('1', SEEN_KEY);
   }
 
   /** A new race (offline, practice, championship or online): sample its first WINDOW_MS afresh. */
@@ -140,7 +160,7 @@ export class AutoQuality {
   private read(k: string): string | null {
     try { return this.store?.getItem(k) ?? null; } catch { return null; }
   }
-  private write(v: string): void {
-    try { this.store?.setItem(AUTO_KEY, v); } catch { /* storage unavailable: the record lasts this page */ }
+  private write(v: string, k = AUTO_KEY): void {
+    try { this.store?.setItem(k, v); } catch { /* storage unavailable: the record lasts this page */ }
   }
 }

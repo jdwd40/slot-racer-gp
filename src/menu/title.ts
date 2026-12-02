@@ -94,8 +94,9 @@ export interface TitleDeps {
 export function createTitle(hub: TitleDeps) {
   const { overlay, sfx, autoQuality, enter, setRace, newRace, applyTrack, startSession, restartSession, resume, toMenu, startChampRound, showChamp, showBoards, showOnline, showAccount, showNetMenu,
     onlineLinksHtml, onlineNoticeHtml, syncRecheck, probeHealth, applyOnline, seatStore, netBegin, bindHowTo, bindTips, bindRadios, chooseLength, syncSetupDesc, chooseSetup, settingsHtml, bindSettings } = hub;
-  /** the title has opened Settings by itself once for the automatic-Low notice */
-  let autoNoteShown = false;
+
+  /** Settings is open only because the title opened it for the automatic-Low notice (#196) */
+  let autoFold = false;
 
   /** The title's cars (#153): a colour and a name each; on a phone the name is read out but not shown, so the four fit beside the initials. */
   function carPickerHtml(): string {
@@ -183,6 +184,8 @@ export function createTitle(hub: TitleDeps) {
   }
 
   function showTitle(): void {
+    // Settings opened by itself for the notice folds again once the player has been elsewhere (a race, a menu) and comes back
+    if (autoFold && hub.screen !== 'title') { autoFold = false; titleOpen.delete('settings'); }
     enter('title');
     hub.camMode = 'full';
     hub.mode = 'race';
@@ -193,9 +196,10 @@ export function createTitle(hub: TitleDeps) {
     // (a phone on its side shows the shorter label, so Practice, Continue and New share one row beside the circuit)
     if (hub.champ && !R.champDone(hub.champ)) champBtns = `<button class="cta alt" id="o-champ-cont"><span class="cc-long">${t('title.champContinue', { n: hub.champ.rounds.length + 1, m: nRounds })}</span><span class="cc-short">${t('title.champContinueShort', { n: hub.champ.rounds.length + 1, m: nRounds })}</span> <span class="sub">${lengthTag(hub.champ.length)} · ${setupTag(hub.champ.setup)}</span></button><button class="cta alt small" id="o-champ">${t('title.champNew')}</button>`;
     else if (hub.champ) champBtns = `<button class="cta alt" id="o-champ-view">${t('title.champView')}</button><button class="cta alt small" id="o-champ">${t('title.champNew')}</button>`;
-    // the automatic switch to Low (#66) says so in the graphics group: Settings opens by itself the first time that notice is due
-    let autoOpened = false;
-    if (autoQuality.undoTarget(hub.preset) && !autoNoteShown) { autoNoteShown = true; autoOpened = true; titleOpen.add('settings'); }
+    // the automatic switch to Low (#66), or a phone's first visit on Low (#196), says so in the graphics group: Settings opens by
+    // itself once per device (#196: every load before), and the notice and Undo stay in Settings while the switch is in force
+    const autoOpened = autoQuality.noticeDue(hub.preset);
+    if (autoOpened) { autoQuality.noticeShown(); titleOpen.add('settings'); autoFold = true; }
     // #152: body copy is 16 px and every control 44 px; the notes, the setup description, the rival blurbs, the play-mode notes
     // and the graphics / touch settings are folded behind a toggle each (one tap), still all on the card.
     // #153: mobile first, in the order a player needs: the circuit, the race options, Start Race and Race Online side by side

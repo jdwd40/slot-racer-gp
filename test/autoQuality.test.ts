@@ -1,6 +1,6 @@
 // The automatic Low fallback's decision logic (#66), driven by synthetic requestAnimationFrame timestamps.
 import { describe, it, expect } from 'vitest';
-import { AUTO_KEY, AutoQuality, MIN_SAMPLES, SLOW_MEDIAN_MS, WINDOW_MS, isPhone, median } from '../src/autoQuality';
+import { AUTO_KEY, AutoQuality, MIN_SAMPLES, SEEN_KEY, SLOW_MEDIAN_MS, WINDOW_MS, isPhone, median } from '../src/autoQuality';
 import { GRAPHICS_KEY, PresetId } from '../src/graphics';
 import { memStorage } from './helpers';
 
@@ -370,6 +370,60 @@ describe('#196: a phone’s first visit starts on Low', () => {
       const aq = new AutoQuality(s, true);
       expect(aq.startLow).toBe(true);
       expect(aq.undoTarget('low')).toBe('balanced');
+    }
+  });
+});
+
+describe('#196: the title opens Settings for the notice once per device', () => {
+  it('automatic switch (#66): due after the switch, not after it was shown, and not on the next load; Undo stays', () => {
+    const store = memStorage();
+    const aq = new AutoQuality(store);
+    expect(aq.noticeDue('balanced')).toBe(false);
+    const r = rig(aq); aq.beginRace();
+    r.run(10000, 150);
+    expect(r.preset).toBe('low');
+    expect(aq.noticeDue('low')).toBe(true);
+    aq.noticeShown();
+    expect(aq.noticeDue('low')).toBe(false);
+    expect(store.getItem(SEEN_KEY)).toBe('1');
+    const next = new AutoQuality(store);   // second load
+    expect(next.noticeDue('low')).toBe(false);
+    expect(next.undoTarget('low')).toBe('balanced');
+  });
+
+  it('phone first visit: due on the first load only; the second load does not open Settings, Undo still offered', () => {
+    const store = memStorage();
+    const first = new AutoQuality(store, true);
+    expect(first.noticeDue('low')).toBe(true);
+    first.noticeShown();
+    const second = new AutoQuality(store, true);
+    expect(second.startLow).toBe(false);
+    expect(second.noticeDue('low')).toBe(false);
+    expect(second.undoTarget('low')).toBe('balanced');
+  });
+
+  it('a switched device from before #196 (no SEEN_KEY) sees it once more, then never', () => {
+    const store = memStorage({ [AUTO_KEY]: 'switched:high', [GRAPHICS_KEY]: 'low' });
+    const aq = new AutoQuality(store);
+    expect(aq.noticeDue('low')).toBe(true);
+    aq.noticeShown();
+    expect(new AutoQuality(store).noticeDue('low')).toBe(false);
+  });
+
+  it('never due without a switch in force: manual, undone, or moved off Low', () => {
+    expect(new AutoQuality(memStorage({ [AUTO_KEY]: 'manual' })).noticeDue('low')).toBe(false);
+    const aq = new AutoQuality(memStorage({ [AUTO_KEY]: 'switched:balanced' }));
+    expect(aq.noticeDue('balanced')).toBe(false);
+    aq.undo('low');
+    expect(aq.noticeDue('low')).toBe(false);
+  });
+
+  it('without storage, or with storage that throws: once per page', () => {
+    for (const s of [null, throwing()]) {
+      const aq = new AutoQuality(s, true);
+      expect(aq.noticeDue('low')).toBe(true);
+      aq.noticeShown();
+      expect(aq.noticeDue('low')).toBe(false);
     }
   });
 });

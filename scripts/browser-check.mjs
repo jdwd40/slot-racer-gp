@@ -3399,6 +3399,15 @@ async function gfxphone(run, c) {
     c.ok('Phone first visit: the title opens Settings with the automatic-Low notice and its Undo, and Start Race is still reachable and on top', t.settings === 'true' && t.note === STRINGS['gfx.autoLow'] && t.undo?.top === 'o-gfx-undo' && t.start?.top === 'o-start', t);
     const blur = await read(page, () => ['.panel', '.specbar'].map((sel) => { const e = document.querySelector(sel); return e ? getComputedStyle(e).backdropFilter : null; }));
     c.ok('Coarse pointer: HUD panels and the spectator bar have no backdrop blur', blur.every((x) => x === 'none'), blur);
+    // #196: once per device. The second load leaves Settings folded; the notice and Undo are still inside it
+    await page.reload();
+    await page.waitForFunction(booted);
+    await frames(page, 2);
+    const again = await read(page, () => ({ preset: window.__game.preset, settings: document.getElementById('o-settings')?.getAttribute('aria-expanded'), seen: localStorage.getItem('srgp.gfxAutoSeen') }));
+    await page.click('#o-settings');
+    again.undo = await page.locator('#o-gfx-undo').isVisible();
+    again.note = await read(page, () => document.querySelector('.auto-note')?.textContent ?? null);
+    c.ok('Phone, second load: still Low, Settings does not open by itself (seen once), and the notice and Undo are inside Settings', again.preset === 'low' && again.settings === 'false' && again.seen === '1' && again.undo && again.note === STRINGS['gfx.autoLow'], again);
     await page.click('#o-gfx-undo');
     await race(page);
     const u = await live(page);
@@ -3418,6 +3427,20 @@ async function gfxphone(run, c) {
     await x.context.close();
   }
   c.ok('A saved choice always wins on a phone, and DPR 1 touch is not a phone: Balanced, High and Balanced, nothing recorded for them', kept[0].preset === 'balanced' && kept[0].auto === 'manual' && kept[1].preset === 'high' && kept[1].auto === null && kept[2].preset === 'balanced' && kept[2].auto === null && kept.every((k) => k.errors === 0), kept);
+
+  // the #66 automatic switch on a device from before #196 (record, no seen flag): Settings opens on the first load only
+  const e = await page0({ viewport: { width: 1280, height: 800 } }, { 'srgp.gfxAuto': 'switched:balanced', 'srgp.graphics': 'low' });
+  const opened = async () => { await frames(e.page, 2); return read(e.page, () => ({ settings: document.getElementById('o-settings')?.getAttribute('aria-expanded'), seen: localStorage.getItem('srgp.gfxAutoSeen'), undo: !!document.getElementById('o-gfx-undo') })); };
+  const loads = [await opened()];
+  await read(e.page, () => { window.__game.startSession('race'); window.__game.advance(1); });
+  await waitFor(e.page, () => window.__game.screen === 'race');
+  await read(e.page, () => window.__game.showTitle());
+  loads.push(await opened());
+  await e.page.reload();
+  await e.page.waitForFunction(booted);
+  loads.push(await opened());
+  c.ok('Automatic switch (#66): the first title opens Settings with the notice; back from a race it is folded again, and a second load does not open it; Undo still in Settings', loads[0].settings === 'true' && loads[0].undo && loads[0].seen === '1' && loads.slice(1).every((x) => x.settings === 'false' && x.undo) && e.errors.length === 0, loads);
+  await e.context.close();
 
   // a desktop pointer keeps the blur
   const d = await page0({ viewport: { width: 960, height: 540 } });
