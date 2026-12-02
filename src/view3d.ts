@@ -50,14 +50,17 @@ export class View3D {
   private shadowSpan = 0;
   /** the personal-best ghost's car, handed to GhostPlayer.attach */
   readonly ghostCar = makeGhostCar();
+  /** MSAA, fixed for the life of this renderer: main.ts builds a new view when the preset wants otherwise (#196) */
+  readonly antialias: boolean;
 
   /**
    * Throws NoWebglError when WebGL cannot initialise. The canvas goes first in `app`, under the HUD and menus. `preset` picks
    * MSAA for the life of this renderer (it cannot change after creation) and the shadows, which fit() can change later.
    */
   constructor(app: HTMLElement, size: { w: number; h: number }, pixelRatio: number, preset: PresetId) {
+    this.antialias = presetFor(preset).antialias;
     try {
-      this.renderer = new THREE.WebGLRenderer({ antialias: presetFor(preset).antialias, powerPreference: 'high-performance' });
+      this.renderer = new THREE.WebGLRenderer({ antialias: this.antialias, powerPreference: 'high-performance' });
     } catch (err) {
       throw new NoWebglError(String(err));
     }

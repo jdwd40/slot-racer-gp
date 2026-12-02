@@ -11,7 +11,8 @@ export interface Preset {
   maxPixelRatio: number;
   /**
    * MSAA on the WebGL drawing buffer. Fixed when the renderer is created (WebGLRenderer's `antialias`), so the 3D view takes
-   * it from the preset it is built with: a change of preset during a session changes MSAA from the next page load (#167).
+   * it from the preset it is built with: a change of preset during a session changes MSAA at the next race start, where main.ts
+   * rebuilds the view (#196; at the next page load before).
    */
   antialias: boolean;
   /** the sun's 2048² PCF shadow map, re-rendered every frame; applies at once on a change of preset (#167) */

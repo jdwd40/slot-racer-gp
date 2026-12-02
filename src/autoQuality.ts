@@ -6,14 +6,17 @@
 // ~7 FPS an offline race runs slower than real time. Low draws a quarter of Balanced's pixels, which is the one lever
 // that helps there. This is a render-quality choice only: nothing here reaches the simulation, results or the server.
 
-import { PRESETS, PresetId } from './graphics';
+import { DEFAULT_PRESET, GRAPHICS_KEY, PRESETS, PresetId } from './graphics';
 
 /** Per-device record of the automatic switch: `switched:<preset it replaced>` or `manual`. */
 export const AUTO_KEY = 'srgp.gfxAuto';
 /** Wall time of racing frames sampled at the start of each race before deciding. */
 export const WINDOW_MS = 5000;
-/** A median frame longer than this (under 20 FPS) means the device cannot keep up with the current preset. */
-export const SLOW_MEDIAN_MS = 50;
+/**
+ * A median frame longer than this (under 30 FPS) means the device cannot keep up with the current preset (#196; 50 ms, under
+ * 20 FPS, before). Just above 1000/30 so a phone held at a steady 30 FPS (33.3 ms frames) keeps its preset.
+ */
+export const SLOW_MEDIAN_MS = 34;
 /**
  * Fewest frame gaps a decision may rest on. A single shader-compile or scene-build stall can fill the whole 5 s window
  * by itself; without this floor its one sample would be the median.
@@ -27,6 +30,12 @@ export const MIN_SAMPLES = 10;
  * - `manual`: the player picked a preset (or undid the switch): their choice is final, nothing is switched automatically.
  */
 export type AutoState = 'eligible' | 'switched' | 'manual';
+
+/**
+ * A touch phone (#196): a coarse primary pointer and a device pixel ratio of 2 or more. Balanced costs about 4.5x Low's GPU
+ * time there, so a first visit starts on Low (see AutoQuality's constructor).
+ */
+export const isPhone = (coarse: boolean, devicePixelRatio: number): boolean => coarse && devicePixelRatio >= 2;
 
 const isPreset = (v: unknown): v is PresetId => PRESETS.some((p) => p.id === v);
 
@@ -47,11 +56,22 @@ export class AutoQuality {
   private prev: number | null = null;
   /** this race's verdict is in (or the race no longer qualifies); stays so until the next race */
   private decided = false;
+  /** a first visit on a phone: start on Low, whatever savedPreset() says (storage may be unavailable) */
+  readonly startLow: boolean = false;
 
-  /** `store` is localStorage or a double; null, or one that throws, makes the record last this page only. */
-  constructor(private readonly store: Storage | null) {
+  /**
+   * `store` is localStorage or a double; null, or one that throws, makes the record last this page only.
+   * `phone` (isPhone): on a first visit, with neither a saved preset nor a record here, the device starts on Low as if it had
+   * already switched from the default (#196): the preset and the record are saved now, so the title's automatic-Low notice and
+   * Undo say so, and nothing is switched again. Any saved choice wins over this. main.ts starts on Low when `startLow` says so.
+   */
+  constructor(private readonly store: Storage | null, phone = false) {
     const v = this.read(AUTO_KEY);
-    if (v === 'manual') this.st = 'manual';
+    if (v === null && phone && this.read(GRAPHICS_KEY) === null) {
+      this.startLow = true; this.st = 'switched'; this.from = DEFAULT_PRESET;
+      this.write(`switched:${DEFAULT_PRESET}`);
+      try { this.store?.setItem(GRAPHICS_KEY, 'low'); } catch { /* storage unavailable: Low for this page */ }
+    } else if (v === 'manual') this.st = 'manual';
     else if (v?.startsWith('switched:')) {
       this.st = 'switched';
       const f = v.slice('switched:'.length);

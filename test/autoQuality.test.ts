@@ -1,6 +1,6 @@
 // The automatic Low fallback's decision logic (#66), driven by synthetic requestAnimationFrame timestamps.
 import { describe, it, expect } from 'vitest';
-import { AUTO_KEY, AutoQuality, MIN_SAMPLES, SLOW_MEDIAN_MS, WINDOW_MS, median } from '../src/autoQuality';
+import { AUTO_KEY, AutoQuality, MIN_SAMPLES, SLOW_MEDIAN_MS, WINDOW_MS, isPhone, median } from '../src/autoQuality';
 import { GRAPHICS_KEY, PresetId } from '../src/graphics';
 import { memStorage } from './helpers';
 
@@ -75,7 +75,7 @@ describe('automatic fallback to Low', () => {
     expect(r.switches).toBe(1);                         // a device this slow really is slow
   });
 
-  it('treats exactly the threshold as fast (it must be over 50 ms)', () => {
+  it('treats exactly the threshold as fast (it must be over 34 ms)', () => {
     const aq = new AutoQuality(memStorage());
     const r = rig(aq); aq.beginRace();
     r.run(10000, SLOW_MEDIAN_MS);
@@ -270,5 +270,106 @@ describe('remembered per device', () => {
     const b = new AutoQuality(memStorage({ [AUTO_KEY]: 'switched:ultra' }));
     expect(b.state).toBe('switched');
     expect(b.undoTarget('low')).toBeNull();
+  });
+});
+
+describe('#196: the under-30 FPS threshold', () => {
+  it('is just over a 30 FPS frame (33.3 ms)', () => {
+    expect(SLOW_MEDIAN_MS).toBeGreaterThan(1000 / 30);
+    expect(SLOW_MEDIAN_MS).toBeLessThanOrEqual(34);
+  });
+
+  it('switches a phone at 25 to 29 FPS, which the old 50 ms rule left on Balanced', () => {
+    for (const fps of [25, 28, 29]) {
+      const aq = new AutoQuality(memStorage());
+      const r = rig(aq); aq.beginRace();
+      r.run(10000, 1000 / fps);
+      expect(r.switches, `${fps} FPS`).toBe(1);
+      expect(r.preset).toBe('low');
+    }
+  });
+
+  it('leaves a steady 30 FPS (vsync at half a 60 Hz display, 33.3 ms with jitter) alone', () => {
+    const aq = new AutoQuality(memStorage());
+    const r = rig(aq); aq.beginRace();
+    for (let i = 0; i < 400; i++) r.step(i % 2 ? 33.2 : 33.5);
+    expect(r.switches).toBe(0);
+    expect(aq.state).toBe('eligible');
+  });
+});
+
+describe('#196: a phone’s first visit starts on Low', () => {
+  it('isPhone: a coarse pointer and a device pixel ratio of 2 or more', () => {
+    expect(isPhone(true, 2)).toBe(true);
+    expect(isPhone(true, 3)).toBe(true);
+    expect(isPhone(true, 1.5)).toBe(false);
+    expect(isPhone(false, 3)).toBe(false);
+    expect(isPhone(true, NaN)).toBe(false);
+  });
+
+  it('first visit on a phone: Low, recorded as a switch from Balanced, so the notice and its Undo show; never switches again', () => {
+    const store = memStorage();
+    const aq = new AutoQuality(store, true);
+    expect(aq.startLow).toBe(true);
+    expect(aq.state).toBe('switched');
+    expect(store.getItem(GRAPHICS_KEY)).toBe('low');
+    expect(store.getItem(AUTO_KEY)).toBe('switched:balanced');
+    expect(aq.undoTarget('low')).toBe('balanced');
+    const r = rig(aq, 'low'); aq.beginRace();
+    r.run(20000, 150);
+    expect(r.switches).toBe(0);
+    // Undo is the player's choice: Balanced from then on, on this and later visits
+    expect(aq.undo('low')).toBe('balanced');
+    store.setItem(GRAPHICS_KEY, 'balanced');   // what setPreset saves
+    const again = new AutoQuality(store, true);
+    expect(again.startLow).toBe(false);
+    expect(again.state).toBe('manual');
+  });
+
+  it('the next visit is an ordinary switched device: no second first-visit, notice still offered while on Low', () => {
+    const store = memStorage();
+    new AutoQuality(store, true);
+    const next = new AutoQuality(store, true);
+    expect(next.startLow).toBe(false);
+    expect(next.state).toBe('switched');
+    expect(next.undoTarget('low')).toBe('balanced');
+  });
+
+  it('a saved choice always wins: a stored preset, or any record, keeps the phone off the first-visit default', () => {
+    for (const saved of ['balanced', 'high', 'low'] as const) {
+      const store = memStorage({ [GRAPHICS_KEY]: saved, [AUTO_KEY]: 'manual' });
+      const aq = new AutoQuality(store, true);
+      expect(aq.startLow).toBe(false);
+      expect(aq.state).toBe('manual');
+      expect(store.getItem(GRAPHICS_KEY)).toBe(saved);
+    }
+    // a preset stored before #66 (no record): kept, and eligible as before
+    const old = memStorage({ [GRAPHICS_KEY]: 'high' });
+    const a = new AutoQuality(old, true);
+    expect(a.startLow).toBe(false);
+    expect(a.state).toBe('eligible');
+    expect(old.getItem(GRAPHICS_KEY)).toBe('high');
+    // a record with no stored preset (storage partly cleared): the record decides, nothing is written
+    const rec = memStorage({ [AUTO_KEY]: 'manual' });
+    expect(new AutoQuality(rec, true).startLow).toBe(false);
+    expect(rec.getItem(GRAPHICS_KEY)).toBeNull();
+  });
+
+  it('not a phone: a first visit stays on the default and eligible, nothing is written', () => {
+    const store = memStorage();
+    const aq = new AutoQuality(store, false);
+    expect(aq.startLow).toBe(false);
+    expect(aq.state).toBe('eligible');
+    expect(store.getItem(GRAPHICS_KEY)).toBeNull();
+    expect(store.getItem(AUTO_KEY)).toBeNull();
+    expect(new AutoQuality(memStorage()).startLow).toBe(false);
+  });
+
+  it('without storage, or with storage that throws, a phone still starts on Low for the page', () => {
+    for (const s of [null, throwing()]) {
+      const aq = new AutoQuality(s, true);
+      expect(aq.startLow).toBe(true);
+      expect(aq.undoTarget('low')).toBe('balanced');
+    }
   });
 });
