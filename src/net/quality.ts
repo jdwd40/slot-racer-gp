@@ -96,12 +96,15 @@ const ms = (v: number | null): string => (v === null ? '-' : String(Math.round(v
 
 /**
  * One line for a bug report's context (the feedback form's `online` field, max 300 characters on the server): RTT and its
- * range, jitter, lost pings, starved frames over all drawn frames, the longest snapshot gap and the reconnects.
+ * range, jitter, lost pings, starved frames over all drawn frames, the longest snapshot gap, the interpolation delay (#200)
+ * and the reconnects.
  */
-export function netSummary(p: PingMeter, b: Pick<BufferStats, 'frames' | 'starved' | 'maxGapMs'> | null, reconnects = 0): string {
+export function netSummary(p: PingMeter, b: (Pick<BufferStats, 'frames' | 'starved' | 'maxGapMs'> & Partial<Pick<BufferStats, 'delayMs'>>) | null, reconnects = 0): string {
   const r = p.range();
   const parts = [`rtt ${ms(p.srtt)}ms${r ? ` (${Math.round(r.min)}-${Math.round(r.max)}, n${p.samples})` : ''}`, `jitter ${ms(p.srtt === null ? null : p.jitter)}ms`, `lost ${p.lost}`];
   if (b && b.frames > 0) parts.push(`starved ${b.starved}/${b.frames} (${(100 * b.starved / b.frames).toFixed(1)}%)`, `maxgap ${Math.round(b.maxGapMs)}ms`);
+  // #200: the adaptive interpolation delay cars were being drawn at
+  if (b && b.frames > 0 && b.delayMs !== undefined) parts.push(`delay ${Math.round(b.delayMs)}ms`);
   parts.push(`reconnects ${reconnects}`);
   return parts.join(', ');
 }
