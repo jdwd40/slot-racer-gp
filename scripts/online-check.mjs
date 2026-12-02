@@ -172,6 +172,8 @@ async function joinRoom(s, name, code) {
 
 /** Drive several browsers at once, each with its own keys or fingers, until each reaches `until`. */
 const PACE = 0.72;
+/** #202: the own-car prediction check needs at least this page frame rate (frame gaps well under the 300 ms jump) */
+const PRED_MIN_FPS = 10;
 /** frames per second drawn by each page in the multi-page races (harness cap, see openPage) */
 const CAP = 4;
 /** pace of the scripted drivers in the representative race (real time, so they stay within the finish window of the AI) */
@@ -555,8 +557,12 @@ async function connection(run, c) {
   P.delayMs = 60; P.jitterMs = 30;
   const m1 = await measure('+60 ms each way, 0-30 ms jitter');
   c.ok('Browser, +60 ms/0-30 ms jitter: presses confirmed, buffer bounded, no stale snapshot applied (diagnostic)', m1.toServerState.n >= 4 && m1.depth <= 24 && m1.staleSnaps === 0, m1);
-  // #202: the own car is drawn from its local prediction while it races, re-seeded from the snapshots, its offset bounded
-  c.ok('Own-car prediction: in use while driving under induced latency, re-seeded from snapshots, offset bounded (no snap)', m1.pred.predicted > m1.pred.frames * 0.3 && m1.pred.reseeds > 20 && m1.pred.leadMax < 6 && m1.pred.snaps === 0, m1.pred);
+  // #202: the own car is drawn from its local prediction while it races, re-seeded from the snapshots, its offset bounded.
+  // Judged only at PRED_MIN_FPS or more: below that most frame gaps near the 300 ms jump and the link reads as stale, so
+  // falling back (and jumping) is the designed behaviour on a slow software-rendered page, not a defect
+  const predCheck = 'Own-car prediction: in use while driving under induced latency, re-seeded from snapshots, offset bounded (no snap)';
+  if (m1.fps >= PRED_MIN_FPS) c.ok(predCheck, m1.pred.predicted > m1.pred.frames * 0.3 && m1.pred.reseeds > 20 && m1.pred.leadMax < 6 && m1.pred.snaps === 0, { fps: m1.fps, ...m1.pred });
+  else c.unavailable(predCheck, `page drew at ${m1.fps} fps, under ${PRED_MIN_FPS}: prediction falls back by design there (${JSON.stringify(m1.pred)})`);
   P.delayMs = 0; P.jitterMs = 0;
   const rt0 = A.raceTime ?? room.race.raceTime;
   const laps0 = await read(a.page, () => window.__game.race.car(window.__game.localId).lapsDone);

@@ -16,11 +16,12 @@
 // server's place closes as the car runs on (LEAD_RUN_M). A pedal change therefore shows on the next frame, while any
 // disagreement with the server (a bump, a cap the prediction does not model, a wrong RTT) is never drawn as a jump: it
 // only changes the speed the offset closes from. In any state the prediction does not cover (not racing on a lane, reversing, de-slotted, held,
-// automatic pit control, a queue hold, a link that has gone quiet) the offset decays to the plain interpolated place.
+// automatic pit control, a queue hold, a link that has gone quiet, a server on other tuning of the car's setup) the offset
+// decays to the plain interpolated place.
 import { STEP } from '../timing';
 import { HUMAN_RISE, drive, slotStep, type DriveState } from '../carDrive';
 import { trackFor, type Track } from '../track';
-import type { CarSetup } from '../carSetup';
+import { DEFAULT_SETUP, type CarSetup } from '../carSetup';
 import type { CarSnapshot, DriverId, RaceSnapshot } from '../race';
 import type { SnapBuffer } from './mirror';
 
@@ -142,7 +143,7 @@ export class OwnPredictor {
     // ---- the prediction: re-seeded from each new snapshot, stepped to the server time the pedals held now land at
     let dPred = 0, on = false;
     const tick = buf.latestTick, ts = tick * STEP * 1000;
-    if (rttMs !== null && rttMs <= MAX_RTT_MS && buf.age(now) <= STALE_MS && eligible(snap, cs)) {
+    if (rttMs !== null && rttMs <= MAX_RTT_MS && buf.age(now) <= STALE_MS && eligible(snap, cs) && sameSetup(cs, setup)) {
       const target = rttMs - off;
       const steady = this.horizon !== null && Math.abs(target - this.horizon) < SNAP_MS;
       this.horizon = steady ? this.horizon! + Math.max(-HORIZON_SLEW * dt, Math.min(HORIZON_SLEW * dt, target - this.horizon!)) : target;
@@ -218,6 +219,15 @@ export class OwnPredictor {
 /** The predicted place at server time `t`, with the part of a sub-step it is into (so it moves smoothly every frame). */
 function shown(p: Pred, t: number): number {
   return p.mode === 'race' ? Math.min(p.stop, p.u + (p.v * Math.max(0, t - p.t)) / 1000) : p.u;
+}
+
+/**
+ * Whether this page's numbers for the car's setup are the server's: the same preset at the same tuning revision. A server
+ * that names none races Balanced at tuning 0 (before #133). After a retune, a page newer or older than the server does not
+ * predict (it would run other physics) and draws the interpolated car, as before #202, until both match again.
+ */
+function sameSetup(cs: CarSnapshot, setup: CarSetup): boolean {
+  return (cs.setup ?? DEFAULT_SETUP) === setup.id && (cs.tuning ?? 0) === setup.tuning;
 }
 
 /**

@@ -149,6 +149,18 @@ describe('own-car prediction (#202)', () => {
     expect(steps(moved.frames).back).toBeLessThan(1e-6);
   });
 
+  it('no prediction when the server runs other numbers for the car\'s setup (a retune on one side only)', () => {
+    // the server names this page's preset at another tuning revision: the interpolated car, as before #202
+    const other = loop(pulses(), 3000, { mutate: (s) => { s.cars[0].tuning = (s.cars[0].tuning ?? 0) + 1; return s; } });
+    expect(other.frames.every((f) => !f.active && f.offset === 0)).toBe(true);
+    // or another preset
+    const preset = loop(pulses(), 3000, { mutate: (s) => { s.cars[0].setup = 'speed'; return s; } });
+    expect(preset.frames.every((f) => !f.active)).toBe(true);
+    // a server older than setups names neither: Balanced at tuning 0, which this page predicts
+    const older = loop(pulses(), 3000, { mutate: (s) => { delete s.cars[0].setup; delete s.cars[0].tuning; return s; } });
+    expect(older.frames.some((f) => f.active)).toBe(true);
+  });
+
   it('no prediction without a ping reading', () => {
     const { frames } = loop(pulses(), 2000, { rtt: () => null });
     expect(frames.every((f) => !f.active && f.offset === 0)).toBe(true);
