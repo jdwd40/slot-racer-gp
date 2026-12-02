@@ -6,6 +6,7 @@
 import { PROTOCOL_NAME, PROTOCOL_VERSION, RULES_VERSION, type ClientMsg, type PublicRoom, type ServerMsg } from './protocol';
 import type { ActionType } from '../race';
 import { SnapDecoder, type WireStateMsg } from './snapwire';
+import { PingMeter } from './quality';
 
 export interface SocketLike {
   readyState: number;
@@ -22,6 +23,12 @@ export const HEARTBEAT_MS = 250;
 export const CONNECT_TIMEOUT_MS = 8000;
 /** An app-level ping this often while any socket is open, so an idle lobby or results screen still hears from the server. */
 export const PING_MS = 5000;
+/**
+ * While racing a ping goes this often instead (#199), so the HUD's ping reading keeps up: one tiny message every 2 s beside the
+ * 4 Hz ctl heartbeat. The first ping on a new socket goes PING_FIRST_MS after the handshake, so the lobby has a reading soon.
+ */
+export const PING_RACE_MS = 2000;
+export const PING_FIRST_MS = 1000;
 /** Silence that means the socket is dead: snapshots come at 20 Hz in a race; elsewhere a pong is due every PING_MS. */
 export const WATCHDOG_RACE_MS = 4000;
 export const WATCHDOG_IDLE_MS = 12000;
@@ -118,6 +125,8 @@ export class OnlineClient {
   private hb: ReturnType<typeof setInterval> | null = null;
   private ka: ReturnType<typeof setInterval> | null = null;
   private pingId = 0;
+  /** round-trip time and jitter of this client's pings (#199; src/net/quality.ts), kept across reconnects */
+  readonly pings = new PingMeter();
   /** when the current socket last delivered a message, when the last ping went out and when the keepalive last ran */
   lastRxAt = 0;
   private lastPingAt = 0;
@@ -211,7 +220,8 @@ export class OnlineClient {
   private startKeepalive(ws: SocketLike): void {
     this.stopKeepalive();
     const t = this.now();
-    this.lastRxAt = t; this.lastPingAt = t; this.lastTickAt = t;
+    this.lastRxAt = t; this.lastPingAt = t - PING_MS + PING_FIRST_MS; this.lastTickAt = t;
+    this.pings.forget();
     this.ka = setInterval(() => {
       if (this.ws !== ws) return;
       const now = this.now();
@@ -226,11 +236,16 @@ export class OnlineClient {
       // handshake is answered the idle window applies (pongs still come every PING_MS) or every attempt would be cut off.
       const racing = this.answered && this.room?.state === 'race';
       if (now - this.lastRxAt > (racing ? WATCHDOG_RACE_MS : WATCHDOG_IDLE_MS)) { this.abandon('no traffic'); return; }
-      if (now - this.lastPingAt >= PING_MS) this.ping();
+      if (now - this.lastPingAt >= (racing ? PING_RACE_MS : PING_MS)) this.ping();
     }, KEEPALIVE_TICK_MS);
   }
   private stopKeepalive(): void { if (this.ka) { clearInterval(this.ka); this.ka = null; } }
-  private ping(): void { this.lastPingAt = this.now(); this.send({ t: 'ping', id: ++this.pingId }); }
+  private ping(): void {
+    this.lastPingAt = this.now();
+    if (this.ws?.readyState !== 1) return;
+    this.pings.sent(++this.pingId, this.lastPingAt);
+    this.send({ t: 'ping', id: this.pingId });
+  }
 
   /**
    * Give up on the open socket as dead and report it through onClose exactly as a close would (the session then resumes
@@ -249,6 +264,8 @@ export class OnlineClient {
     if (!this.ka) return;
     const t = this.now();
     this.lastRxAt = t; this.lastTickAt = t;
+    // a ping sent before the suspension would time the suspension, not the network
+    this.pings.forget();
     this.ping();
   }
 
@@ -279,6 +296,7 @@ export class OnlineClient {
     if (this.historyCap > 0) { this.received.push(m); if (this.received.length > this.historyCap) { this.received.shift(); this.rx.dropped++; } }
     if (m.t === 'joined') { this.room = m.room; this.me = m.you; this.token = m.token; this.ctlSeq = Math.max(this.ctlSeq, m.ctlSeq); this.actSeq = Math.max(this.actSeq, m.actSeq); }
     if (m.t === 'room') this.room = m.room;
+    if (m.t === 'pong') this.pings.pong(m.id, this.lastRxAt);
     if (m.t === 'joined' || (m.t === 'nack' && (m.ref === 'resume' || m.ref === 'join' || m.ref === 'create'))) this.answered = true;
     this.onMessage?.(m);
     for (const w of [...this.waiters]) if (w.pred(m)) { clearTimeout(w.timer); this.waiters.splice(this.waiters.indexOf(w), 1); w.res(m); }

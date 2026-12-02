@@ -246,7 +246,7 @@ export function createOnline(hub: OnlineDeps) {
     const free = r.maxHumans - r.participants.filter((p) => !p.left).length;
     const livs = NET_LIVERIES.map((l) => `<button class="car sq ${meP?.livery === l.id ? 'sel' : ''}" data-mylivery="${l.id}" aria-label="${t(`net.liv.${l.id}`)}" title="${t(`net.liv.${l.id}`)}"><i style="background:${hexc(l.color)}"></i></button>`).join('');
     overlay.innerHTML = `<div class="card results lobby">
-      <div class="lbl2">${modeLabel(r.mode)}</div>
+      <div class="lbl2">${modeLabel(r.mode)} <span class="netq" data-netq role="img" data-level="none"><i></i><span class="mono"></span></span></div>
       ${r.mode === 'multiplayer' ? `<h2>${t('net.room')} <span class="code mono" id="l-code"></span></h2>
       <div class="row"><button class="cta alt small" id="l-copy">${t('net.copy')}</button>${typeof navigator.share === 'function' ? `<button class="cta alt small" id="l-share">${t('net.share')}</button>` : ''}</div>` : `<h2>${r.mode === 'championship' && r.championship ? t('net.champRound', { n: r.championship.round, m: R.CHAMP_TRACKS.length }) : t('net.modeSolo')}</h2>`}
       <div class="lbl2">${t('title.track')}</div>

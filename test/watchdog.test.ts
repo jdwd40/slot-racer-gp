@@ -127,7 +127,7 @@ describe('receive watchdog', () => {
     race.s.close();
   });
 
-  it('pings every 5 s in the lobby; the 250 ms ctl heartbeat runs only while racing', async () => {
+  it('pings every 5 s in the lobby (the first 1 s in), every 2 s racing (#199); the 250 ms ctl heartbeat runs only while racing', async () => {
     const lobby = await joined('lobby');
     await vi.advanceTimersByTimeAsync(20000);
     expect(lobby.first.count('ping')).toBe(4);
@@ -136,8 +136,29 @@ describe('receive watchdog', () => {
 
     const race = await joined('race');
     await vi.advanceTimersByTimeAsync(10000);
-    expect(race.first.count('ping')).toBe(2);
+    expect(race.first.count('ping')).toBe(5);
     expect(race.first.count('ctl')).toBeGreaterThanOrEqual(39);
+    race.s.close();
+  });
+
+  it('times every pong against its ping (#199): samples while racing; a ping in flight across a wake is forgotten', async () => {
+    const race = await joined('race');
+    await vi.advanceTimersByTimeAsync(10000);
+    const p = race.s.client.pings;
+    expect(p.samples).toBe(race.first.count('ping'));
+    expect(p.lost).toBe(0);
+    // the fake server answers 1 ms after a ping arrives
+    expect(p.srtt).toBeGreaterThanOrEqual(1);
+    expect(p.srtt).toBeLessThan(5);
+    // a ping goes out unanswered, then the page wakes from a suspension: that ping is forgotten, never counted lost or timed
+    race.first.silent = true;
+    await vi.advanceTimersByTimeAsync(2000);
+    race.first.silent = false;
+    race.s.client.wake();
+    await vi.advanceTimersByTimeAsync(14000);
+    expect(race.s.conn).toBe('connected');
+    expect(p.lost).toBe(0);
+    expect(p.range()!.max).toBeLessThan(5);
     race.s.close();
   });
 

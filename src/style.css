@@ -24,6 +24,16 @@ html, body { margin: 0; height: 100%; overflow: hidden; background: #1b1714; fon
 .stand div.me { color: #ffe066; font-weight: 700; }
 .stand b { width: 12px; color: #9ca3af; }
 .stand i, td i { display: inline-block; width: 10px; height: 10px; border-radius: 3px; margin-right: 2px; }
+/* online connection quality (#199): ping dot and smoothed round trip, in the race HUD's top-left panel and the lobby */
+.netq { display: inline-flex; align-items: center; gap: 5px; font-size: 12px; font-weight: 700; color: #d1d5db; white-space: nowrap; letter-spacing: 0; text-transform: none; vertical-align: middle; }
+.netq[hidden] { display: none; }
+.netq i { width: 9px; height: 9px; border-radius: 50%; background: #6b7280; flex: none; }
+.netq[data-level=good] i { background: #22c55e; }
+.netq[data-level=fair] i { background: #f59e0b; }
+.netq[data-level=poor] i { background: #ef4444; }
+.netq[data-level=poor] span { color: #fca5a5; }
+.tl .netq { margin-top: 3px; }
+.lbl2 .netq { margin-left: 8px; }
 .tc { top: var(--eT); left: 50%; transform: translateX(-50%); display: flex; gap: 16px; font-size: 16px; font-weight: 700; align-items: baseline; }
 .tc .best { color: #c084fc; }
 .tr { position: absolute; top: var(--eT); right: var(--eR); z-index: 2; display: flex; gap: 6px; pointer-events: auto; }
