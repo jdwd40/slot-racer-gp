@@ -3,7 +3,7 @@
 // they read offline. Car placement is drawn from a short, bounded buffer of snapshots and interpolated between the two that
 // bracket a render time a little behind the newest one (docs/online-client.md).
 import { Race, type Car, type CarSnapshot, type DriverId, type RaceEvent, type RaceSnapshot, type WireEvent } from '../race';
-import { trackFor } from '../track';
+import { trackFor, type Track } from '../track';
 import { STEP, blendPose, type Pose } from '../timing';
 import { CAR_DYNAMIC, type StaticKey } from './snapwire';
 import { DEFAULT_LENGTH, lengthForLaps } from '../raceLength';
@@ -93,7 +93,21 @@ export function localEvent(r: Race, e: WireEvent): RaceEvent | null {
 // ------------------------------------------------------------------------------------------------ interpolation
 /** A car's motor speed and pedal on the drawn frame (#200): interpolated with its placement, so sound and HUD match the picture. */
 export interface Motion { v: number; throttle: number; }
-interface Entry { tick: number; at: number; poses: Map<DriverId, Pose>; motion: Map<DriverId, Motion>; }
+/**
+ * A car's place along its slot (#201): distance run `u`, speed `v`, lateral offset `d` and mode, and how far it may be dead
+ * reckoned: `stop` is the furthest `u` (short of a pit entrance it is routed into, or of the line that would finish its race),
+ * and `ok` is false where it is held instead (not racing on a lane, stopped or reversing, de-slotted, retired, countdown).
+ */
+interface Lane { u: number; v: number; d: number; mode: string; ok: boolean; stop: number; }
+interface Entry { tick: number; at: number; poses: Map<DriverId, Pose>; motion: Map<DriverId, Motion>; lanes: Map<DriverId, Lane> | null; }
+/** How the drawn car is being corrected back onto the server's (#201): see SnapBuffer.place. */
+interface Corr {
+  /** offset drawn ahead (+) along the slot and to the side, and how fast each closes (per ms) */
+  eu: number; ed: number; ru: number; rd: number; since: number;
+  /** the previous frame: local time, the car's drawn server time, the uncorrected u and d and their rate (u per ms), mode, */
+  /** the newest tick it ran past (-1 when it was not past the buffer) and the u drawn */
+  now: number; t: number; u: number; d: number; rate: number; mode: string; past: number; drawn: number;
+}
 
 /**
  * Adaptive interpolation delay (#200), in ms behind the fastest recent arrival (the clock offset): never under MIN (a clean
@@ -128,12 +142,48 @@ const GAIN = 0.002;
 const SNAP_MS = 300;
 const HITCH_MS = 200;
 const HITCH_MAX_MS = 2000;
+/**
+ * Dead reckoning (#201). When the buffer runs dry a racing car carries on along its slot at its last speed (slot cars are
+ * 1-D: u advances by v·dt at the lane's own radius; lane, lane-change progress and lateral offset stay as they were) for up
+ * to EXTRAP_MS, then holds. It never runs past a pit entrance it is routed into, nor across the line that ends its race, and
+ * is not dead reckoned at all in the pit lane, a bay, de-slotted or towed, stopped or reversing, retired or disqualified, or
+ * outside the racing phase (countdown, results). 300 ms covers most of the stalls the sweep models (150-700 ms on top of a
+ * delay near 250 ms); at top speed (26-28 m/s) that is ~8 m, against which a car braking hard over the same time ends 1-2 m
+ * short of where it was drawn.
+ * When snapshots resume (or the drawn clock jumps), the step between what was drawn and the server's place is not drawn:
+ * it becomes an offset along the slot (and across it) that closes linearly over BLEND_MS, no faster than BLEND_SPEED (a long
+ * hold's catch-up takes longer rather than racing). A car drawn ahead never moves backwards while it closes: it waits for the
+ * server's car to come by (unless that car reverses), and only after BLEND_STUCK_MS standing eases back at BLEND_CREEP.
+ * BLEND_MS = 200: in the sweep the extra distance a car moves in any one frame on the 150-400 ms stall profile is 0.13 m
+ * (under a tenth of a car length) against 0.20 m at 100 ms and 0.17 m at 150 ms; 250 ms gains little (0.10 m) and keeps the
+ * car off the server's line longer, with stalls every 2-3 s in the bad profiles. An offset over BLEND_MAX_M along or
+ * BLEND_MAX_D across, a change to or from a place off the slots (bay, de-slot, tow), or a frame gap of SNAP_MS or more is
+ * drawn as a jump, as before.
+ */
+export const EXTRAP_MS = 300;
+export const BLEND_MS = 200;
+const BLEND_STUCK_MS = 1000;
+/** how fast a car still drawn ahead of a server car that stood for BLEND_STUCK_MS is eased back onto it (m per ms) */
+const BLEND_CREEP = 0.0005;
+/** the fastest an offset along the slot closes (m per ms): a long hold's catch-up takes longer than BLEND_MS rather than racing */
+const BLEND_SPEED = 0.012;
+const BLEND_MAX_M = 10;
+const BLEND_MAX_D = 1.5;
+/** a car's drawn time moving this much more or less than the frame's time is a jump (the clock snapped) */
+const CLOCK_JUMP_MS = 40;
+/** modes drawn on the track's lanes by point3(s, d): an offset along the slot is meaningful only between these */
+const ON_SLOT = new Set(['race', 'pitlane']);
 
 export interface BufferStats {
   /** snapshots received / ignored as stale or duplicate */
   received: number; stale: number;
-  /** frames drawn with the render time past the newest snapshot (the buffer ran dry: placement held, never extrapolated) */
+  /** frames drawn with the render time past the newest snapshot (the buffer ran dry) */
   starved: number; frames: number;
+  /**
+   * #201, per car and frame: drawn dead reckoned along the slot, or held (dry and not dead reckoned, or past EXTRAP_MS); steps
+   * blended back to the server's place, and the largest of them along the slot (m); steps drawn as a jump
+   */
+  extrapolated: number; held: number; blends: number; maxBlendM: number; snaps: number;
   /** clock re-anchors after a stall or a jump in server time */
   reanchors: number;
   /** largest gap between snapshot arrivals (ms) */
@@ -172,7 +222,12 @@ export class SnapBuffer {
   private readonly out = new Map<DriverId, Pose>();
   private readonly scratch = new Map<DriverId, Pose>();
   private readonly drawnMotion = new Map<DriverId, Motion>();
-  stats: BufferStats = { received: 0, stale: 0, starved: 0, frames: 0, reanchors: 0, maxGapMs: 0, depth: 0, delayMs: 0, targetMs: 0 };
+  private readonly corr = new Map<DriverId, Corr>();
+  private track: Track | null = null;
+  stats: BufferStats = {
+    received: 0, stale: 0, starved: 0, frames: 0, reanchors: 0, maxGapMs: 0, depth: 0, delayMs: 0, targetMs: 0,
+    extrapolated: 0, held: 0, blends: 0, maxBlendM: 0, snaps: 0,
+  };
 
   /**
    * delayMs: a fixed delay instead of the adaptive one (tests and tools); max: entries kept (bounded memory however long the
@@ -188,6 +243,7 @@ export class SnapBuffer {
   reset(): void {
     this.q = []; this.offset = null; this.lastAt = 0; this.need = []; this.fresh = 0;
     this.rtAt = null; this.lead = 0; this.shown = -Infinity; this.shownLead = -Infinity; this.out.clear(); this.scratch.clear(); this.drawnMotion.clear();
+    this.corr.clear(); this.track = null;
   }
 
   /** How long ago (ms, local time `now`) the newest snapshot arrived: Infinity before the first (#177, motors fade on a stall). */
@@ -206,7 +262,7 @@ export class SnapBuffer {
       poses.set(c.id, { x: c.x, y: c.y, z: c.z, h: c.h, roll: c.roll, pitch: c.pitch });
       motion.set(c.id, { v: c.v, throttle: c.throttle });
     }
-    this.q.push({ tick, at, poses, motion });
+    this.q.push({ tick, at, poses, motion, lanes: this.lanes(snap) });
     if (this.q.length > this.max) this.q.splice(0, this.q.length - this.max);
     const sample = at - tick * STEP * 1000;
     if (this.offset === null || sample < this.offset) this.offset = sample;
@@ -220,6 +276,27 @@ export class SnapBuffer {
     this.aim();
     this.stats.depth = this.q.length;
     return true;
+  }
+
+  /** Each car's place along its slot and how far it may be dead reckoned (#201); null for a snapshot without them. */
+  private lanes(snap: RaceSnapshot): Map<DriverId, Lane> | null {
+    if (typeof snap.track !== 'string') return null;
+    const T = (this.track = trackFor(snap.track));
+    const racing = snap.phase === 'racing';
+    const out = new Map<DriverId, Lane>();
+    for (const c of snap.cars) {
+      if (typeof c.u !== 'number' || typeof c.d !== 'number') return null;
+      const ok = racing && c.mode === 'race' && (c.status === 'running' || c.status === 'finished') && !c.off && !c.revOn && c.v > 0.05;
+      let stop = Infinity;
+      if (ok) {
+        // the line that ends this car's race (a crossing now completes its last lap), and the pit entrance it is routed into
+        if (!snap.practice && !c.finished && c.crossed >= snap.laps) stop = T.FINISH_S + Math.max(0, Math.floor((c.u - T.FINISH_S) / T.L) + 1) * T.L;
+        if (c.pitReq) stop = Math.min(stop, c.u + T.ahead(T.wrapS(c.u), T.PIT_IN0));
+        stop -= 0.01;
+      }
+      out.set(c.id, { u: c.u, v: c.v, d: c.d, mode: c.mode, ok: ok && stop > c.u, stop });
+    }
+    return out;
   }
 
   /** The delay to draw at (and the lead's), from the measured arrivals. */
@@ -284,12 +361,15 @@ export class SnapBuffer {
     if (i > 0) this.q.splice(0, i);
     this.stats.depth = this.q.length;
     this.out.clear();
-    for (const id of last.poses.keys()) this.place(id, id === lead ? lt : rt);
+    for (const id of last.poses.keys()) this.place(id, id === lead ? lt : rt, now);
     return this.out;
   }
 
-  /** One car at server time `t`: between the two entries that bracket it, or held at the nearest end (never extrapolated). */
-  private place(id: DriverId, t: number): void {
+  /**
+   * One car at server time `t` (drawn at local time `now`): between the two entries that bracket it; past the newest, dead
+   * reckoned along its slot for up to EXTRAP_MS where allowed and held after that (#201); then moved by its correction offset.
+   */
+  private place(id: DriverId, t: number, now: number): void {
     const q = this.q;
     let b = q.length;
     while (b > 0 && ms(q[b - 1]) > t) b--;
@@ -298,13 +378,99 @@ export class SnapBuffer {
     if (!pb || !mb) return;   // not in that snapshot: drawn from its own state (PoseBuffer.sampled)
     let m = this.drawnMotion.get(id);
     if (!m) { m = { v: 0, throttle: 0 }; this.drawnMotion.set(id, m); }
-    if (!A || !pa || !ma) { this.out.set(id, pb); m.v = mb.v; m.throttle = mb.throttle; return; }
-    const alpha = (t - ms(A)) / Math.max(1e-6, ms(B) - ms(A));
+    const lb = B.lanes?.get(id), la = A?.lanes?.get(id);
+    let pose: Pose = pb;
+    // the server's place along the slot at `t` (u, d, its rate in u per ms) and how far past it the car is dead reckoned
+    let u = lb?.u ?? 0, d = lb?.d ?? 0, rate = 0, ahead = 0;
+    const past = b === q.length && t > ms(B) + 1 ? B.tick : -1;
+    if (!A || !pa || !ma) {
+      m.v = mb.v; m.throttle = mb.throttle;
+      if (past >= 0 && lb) {
+        if (!lb.ok) this.stats.held++;
+        else {
+          const dt = t - ms(B);
+          ahead = this.travel(lb, Math.min(dt, EXTRAP_MS));
+          if (dt < EXTRAP_MS && lb.u + ahead < lb.stop) { rate = ahead / Math.max(1, dt); this.stats.extrapolated++; } else this.stats.held++;
+        }
+      }
+    } else {
+      const alpha = (t - ms(A)) / Math.max(1e-6, ms(B) - ms(A));
+      let o = this.scratch.get(id);
+      if (!o) { o = { x: 0, y: 0, z: 0, h: 0, roll: 0, pitch: 0 }; this.scratch.set(id, o); }
+      pose = blendPose(pa, pb, alpha, o);
+      m.v = ma.v + (mb.v - ma.v) * alpha; m.throttle = ma.throttle + (mb.throttle - ma.throttle) * alpha;
+      if (la && lb) { u = la.u + (lb.u - la.u) * alpha; d = la.d + (lb.d - la.d) * alpha; rate = (lb.u - la.u) / Math.max(1e-6, ms(B) - ms(A)); }
+    }
+    const T = this.track;
+    if (!lb || !T) { this.corr.delete(id); this.out.set(id, pose); return; }
+    const mode = la && !ON_SLOT.has(la.mode) ? la.mode : lb.mode;
+    const c = this.correct(id, now, t, u + ahead, d, rate, mode, past);
+    const du = ahead + c.eu;
+    if (du === 0 && c.ed === 0) { this.out.set(id, pose); return; }
     let o = this.scratch.get(id);
     if (!o) { o = { x: 0, y: 0, z: 0, h: 0, roll: 0, pitch: 0 }; this.scratch.set(id, o); }
-    this.out.set(id, blendPose(pa, pb, alpha, o));
-    m.v = ma.v + (mb.v - ma.v) * alpha; m.throttle = ma.throttle + (mb.throttle - ma.throttle) * alpha;
+    this.out.set(id, shiftPose(T, pose, u, d, du, c.ed, o));
   }
+
+  /** How far (u) a car runs along its slot at its speed in `dt` ms: the simulation's step (a lane's radius changes its arc). */
+  private travel(l: Lane, dt: number): number {
+    const T = this.track!;
+    let u = l.u;
+    for (let left = dt / 1000; left > 1e-9; left -= STEP) {
+      const h = Math.min(left, STEP);
+      u += (l.v * h) / Math.max(0.3, 1 - T.curvature(u) * l.d);
+      if (u >= l.stop) return l.stop - l.u;
+    }
+    return u - l.u;
+  }
+
+  /**
+   * The car's correction offset this frame (#201). `u`/`d`: where it is drawn uncorrected (the server's place, or dead
+   * reckoned from it). A step in that (new snapshots after the buffer ran dry, or the drawn clock jumping) is taken into the
+   * offset, which then closes over BLEND_MS without moving the car backwards.
+   */
+  private correct(id: DriverId, now: number, t: number, u: number, d: number, rate: number, mode: string, past: number): Corr {
+    let c = this.corr.get(id);
+    if (!c) {
+      c = { eu: 0, ed: 0, ru: 0, rd: 0, since: now, now, t, u, d, rate, mode, past, drawn: u };
+      this.corr.set(id, c);
+      return c;
+    }
+    const dt = now - c.now;
+    if (dt <= 0) return c;   // the same frame asked again: unchanged
+    const step = (c.past >= 0 && past !== c.past) || Math.abs(t - c.t - dt) > CLOCK_JUMP_MS;
+    if (dt >= SNAP_MS || !ON_SLOT.has(mode) || !ON_SLOT.has(c.mode)) {
+      if (c.eu !== 0 || c.ed !== 0) this.stats.snaps++;
+      c.eu = 0; c.ed = 0;
+    } else if (step) {
+      // where it would be drawn had the previous frame's motion carried on, against where it is now
+      const eu = c.eu + c.u + c.rate * dt - u, ed = c.ed + c.d - d;
+      if (Math.abs(eu) > BLEND_MAX_M || Math.abs(ed) > BLEND_MAX_D) { c.eu = 0; c.ed = 0; this.stats.snaps++; }
+      else if (Math.abs(eu - c.eu) > 1e-3 || Math.abs(ed - c.ed) > 1e-3) {
+        c.eu = eu; c.ed = ed; c.ru = Math.min(Math.abs(eu) / BLEND_MS, BLEND_SPEED); c.rd = Math.abs(ed) / BLEND_MS; c.since = now;
+        this.stats.blends++; this.stats.maxBlendM = Math.max(this.stats.maxBlendM, Math.abs(eu));
+      }
+    } else {
+      // close the offset; a car drawn ahead never goes back while its server place moves forward (or stands), for a while
+      const stuck = now - c.since >= BLEND_STUCK_MS;
+      let eu = c.eu > 0 ? Math.max(0, c.eu - (stuck ? Math.min(c.ru, BLEND_CREEP) : c.ru) * dt) : Math.min(0, c.eu + c.ru * dt);
+      if (c.eu > 0 && rate >= 0 && !stuck) eu = Math.min(c.eu, Math.max(eu, c.drawn - u));
+      c.eu = eu;
+      c.ed = c.ed > 0 ? Math.max(0, c.ed - c.rd * dt) : Math.min(0, c.ed + c.rd * dt);
+    }
+    c.now = now; c.t = t; c.u = u; c.d = d; c.rate = rate; c.mode = mode; c.past = past; c.drawn = u + c.eu;
+    return c;
+  }
+}
+
+/** `p` (a car at `u`, lateral `d`) moved `du` along its slot and `dd` across it, on the track's own geometry, into `out`. */
+function shiftPose(T: Track, p: Pose, u: number, d: number, du: number, dd: number, out: Pose): Pose {
+  const a = T.point3(u, d), b = T.point3(u + du, d + dd);
+  out.x = p.x + b.x - a.x; out.y = p.y + b.y - a.y; out.z = p.z + b.z - a.z;
+  out.h = p.h + Math.atan2(Math.sin(b.h - a.h), Math.cos(b.h - a.h));
+  out.roll = p.roll + T.rollAt(u + du) - T.rollAt(u);
+  out.pitch = p.pitch + Math.atan(T.slopeZ(u + du)) - Math.atan(T.slopeZ(u));
+  return out;
 }
 
 /**
