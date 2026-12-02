@@ -67,7 +67,25 @@ The title screen names them separately:
       | jitter exponential, 30 ms mean | 8.6%, 132/min (110 ms) | 0.5%, 9/min (198 ms) |
       | exp. 15 ms + 150–400 ms stall every ~3 s | 7.8%, 34/min (107 ms) | 2.7%, 15/min (249 ms) |
       | exp. 30 ms + 200–700 ms stall every ~2 s (70 ms base) | 25.5%, 132/min (111 ms) | 11.5%, 31/min (257 ms) |
-  - When the buffer runs dry, cars hold their last placement and never extrapolate.
+  - When the buffer runs dry, a racing car is dead reckoned along its slot (#201). Slot cars are 1-D: `u` advances by `v·dt` at the lane's own radius, and lane, lane-change progress and lateral offset stay as they were. This lasts up to 300 ms (`EXTRAP_MS`), then the car holds.
+    - It never runs past a pit entrance it is routed into (`pitReq`) or across the line that would finish its race (`crossed` ≥ the lap target, not in practice).
+    - It is not dead reckoned at all, but held, in the pit lane or a bay, de-slotted or towed, stopped or reversing, retired or disqualified, and outside the racing phase (countdown, results).
+    - When snapshots resume, or the drawn clock jumps, the car is not snapped to the server's place. The difference becomes an offset along the slot (and across it) that closes linearly over 200 ms (`BLEND_MS`), at no more than 12 m/s, so a long hold's catch-up takes longer instead of racing. A car drawn ahead of the server's never moves backwards: it waits for the server's car to come by, and only if that car stands for a second does it ease back at 0.5 m/s. An offset over 10 m along or 1.5 m across, a change to or from a place off the slots (bay, de-slot, tow), or a frame gap of 300 ms or more is still drawn as a jump.
+    - 200 ms was chosen from the sweep: the most a car moves in one frame beyond its own speed on the 150–400 ms stall profile is 0.13 m (under a tenth of a car length), against 0.20 m at 100 ms and 0.17 m at 150 ms. 250 ms gains little (0.10 m) and keeps the car off the server's line longer, with stalls every 2–3 s in the bad profiles.
+    - Speed and pedal stay the newest snapshot's while dead reckoning, so the motor sound matches the motion.
+    - Snapshots without the lane fields (`track`, `u`, `d`) are drawn as before: held, then a jump.
+    - `BufferStats` counts per car and frame: `extrapolated`, `held` (dry and not dead reckoned), `blends` with the largest offset `maxBlendM`, and `snaps` (an offset dropped as a jump).
+    - Offline sweep (the real `SnapBuffer` fed snapshots of a real 4-car AI race on circuit-1, the same arrival model as above, 2 min each; frozen = a car on the slots at over 1 m/s drawn in the same place as the frame before; jump = a frame moving over 0.3 m more than the car's speed; error = distance from the server's car at the drawn time), before → after:
+
+      | Link | Frozen frames | Freezes/min per car | Jumps/min per car | Largest one-frame excess | Error p99 |
+      |---|---|---|---|---|---|
+      | clean | 0.07% → 0.07% | 0.5 → 0.5 | 0 → 0 | 0.04 → 0.04 m | 0.26 → 0.26 m |
+      | jitter exponential, 15 ms mean | 0.15% → 0.09% | 2 → 0.5 | 1.5 → 0 | 0.70 → 0.05 m | 0.01 → 0.01 m |
+      | jitter exponential, 30 ms mean | 0.36% → 0.09% | 4.9 → 0.5 | 3.6 → 0 | 2.09 → 0.05 m | 0.01 → 0.01 m |
+      | exp. 15 ms + 150–400 ms stall every ~3 s | 2.38% → 0.25% | 14 → 1.3 | 13.5 → 0 | 3.71 → 0.13 m | 1.41 → 0.07 m |
+      | exp. 30 ms + 200–700 ms stall every ~2 s (70 ms base) | 10.9% → 2.1% | 27.9 → 10 | 27.3 → 0.3 | 10.8 → 1.86 m | 6.04 → 2.26 m |
+
+      The clean link's 0.07% does not come from a dry buffer (0 starved frames) and is the same on both. The two remaining jumps in the worst profile are cars turning into their bay while still catching up from a hold in the pit lane.
   - The clock offset follows the fastest recent arrival. After a stall over 600 ms it re-anchors instead of drawing seconds behind.
   - No client prediction was added. The measured press-to-confirmation time on the protocol path is about 31 ms on loopback and 185 ms with 60 ms added each way plus jitter (see the evidence). That leaves the server simply authoritative.
 - **Message history (#50).** The client keeps no history of decoded server messages by default. Before #50 it kept up to 20,000 complete messages for tests only: about 60–80 MB of Node heap at four cars after ~15 minutes, still held after a rematch.
