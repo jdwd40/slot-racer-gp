@@ -103,6 +103,7 @@ export class Hud {
         <div class="panel tl">
           <div class="big"><span class="lbl" data-t="hud.pos"></span><span id="h-pos">1/4</span></div>
           <div class="big"><span class="lbl" data-t="hud.lap"></span><span id="h-lap">1/${raceLength().laps}</span></div>
+          <div id="h-net" class="netq" role="img" data-level="none" hidden><i></i><span class="mono"></span></div>
           <div id="h-round" class="round"></div>
           <div id="h-stand" class="stand"></div>
         </div>

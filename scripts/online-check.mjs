@@ -81,9 +81,11 @@ const VIEWS = {
 };
 
 /** A throwaway browser context on the low preset, with the shared in-page driver and a key or touch "Keys". */
-async function openPage(run, url, view = 'laptop', { touch = false, name = view, fpsCap = 0 } = {}) {
+async function openPage(run, url, view = 'laptop', { touch = false, name = view, fpsCap = 0, feedback = false } = {}) {
   const context = await run.browser.newContext({ ...VIEWS[view] });
   run.contexts.add(context);
+  // `feedback` (#199): health says the board is served (these servers have no database), so the in-game report form opens
+  if (feedback) await context.route('**/api/health', async (r) => { const res = await r.fetch(); await r.fulfill({ response: res, json: { ...(await res.json()), feedback: true } }); });
   const page = await context.newPage();
   page.setDefaultTimeout(60000);
   const errors = [];
@@ -143,6 +145,8 @@ async function openPage(run, url, view = 'laptop', { touch = false, name = view,
 }
 
 const netOf = (page) => read(page, () => window.__game.net);
+/** waitFor's truthy value itself (null on timeout) */
+const waitVal = (page, fn, ms) => waitFor(page, fn, undefined, ms).then((h) => h.jsonValue()).catch(() => null);
 const waitOnline = (page) => waitFor(page, () => window.__game.online.state !== 'checking', undefined, 15000);
 
 /** Through the menus: Online, a name, then create (multiplayer or solo) or join by typing the code. */
@@ -682,7 +686,7 @@ async function connection(run, c) {
 async function layout(run, c) {
   const pages = [];
   for (const view of ['phoneNarrow', 'phonePortrait', 'phoneLandscape', 'tablet', 'tabletPortrait', 'desktop']) {
-    const s = await openPage(run, run.fastUrl, view, { touch: !!VIEWS[view].hasTouch });
+    const s = await openPage(run, run.fastUrl, view, { touch: !!VIEWS[view].hasTouch, feedback: view === 'phoneNarrow' });
     pages.push(s);
     const { page } = s;
     await waitOnline(page);
@@ -697,10 +701,24 @@ async function layout(run, c) {
     const lob = await layoutFacts(page);
     await snapshotOf(page, `lobby-solo-${view}.png`);
     const label = await page.locator('.lobby .lbl2').first().textContent();
-    c.ok(`${view}: connected-solo lobby fits and is labelled as connected solo`, lob.fitsWidth && !lob.docScrollX && lob.small.length === 0 && label === STRINGS['net.modeSolo'], { ...lob, label });
+    c.ok(`${view}: connected-solo lobby fits and is labelled as connected solo`, lob.fitsWidth && !lob.docScrollX && lob.small.length === 0 && label.startsWith(STRINGS['net.modeSolo']), { ...lob, label });
+    // #199: the lobby's ping reading (the first ping goes 1 s after the handshake)
+    const lping = await waitVal(page, () => { const e = document.querySelector('.lobby [data-netq]'); return e && /^\d+ ms$/.test(e.textContent.trim()) && e.dataset.level !== 'none' ? { text: e.textContent.trim(), level: e.dataset.level } : null; }, 10000);
+    c.ok(`${view}: the lobby shows a measured ping with its quality level (#199)`, !!lping, lping);
     await page.click('#l-start');
     await waitFor(page, () => window.__game.screen === 'race');
     await sleep(800);
+    // #199: the HUD's ping indicator, measured while racing, on screen and clear of every other HUD part and control
+    const nq = await waitVal(page, () => {
+      const e = document.getElementById('h-net');
+      if (!e || e.hidden || !/^\d+ ms$/.test(e.textContent.trim())) return null;
+      const r = (x) => { const b = x.getBoundingClientRect(); return { x: b.x, y: b.y, r: b.right, b: b.bottom }; };
+      const me = r(e), hit = (a, b) => a.x < b.r - 0.5 && b.x < a.r - 0.5 && a.y < b.b - 0.5 && b.y < a.b - 0.5;
+      const others = [...document.querySelectorAll('.tc, .tr .btn, #h-mini, #h-status, .tbtn, .bl')].filter((x) => x.getClientRects().length && getComputedStyle(x).visibility !== 'hidden');
+      const tl = r(document.querySelector('.tl'));
+      return { text: e.textContent.trim(), level: e.dataset.level, tip: e.title, rect: me, font: parseFloat(getComputedStyle(e).fontSize), inTl: me.x >= tl.x && me.r <= tl.r && me.y >= tl.y && me.b <= tl.b, onScreen: me.x >= 0 && me.y >= 0 && me.r <= innerWidth && me.b <= innerHeight, overlaps: others.filter((x) => hit(me, r(x))).map((x) => x.id || x.className), ping: window.__game.net.ping };
+    }, 10000);
+    c.ok(`${view}: race HUD shows the ping indicator (ms and level, 12 px text) on screen inside its panel, overlapping nothing (#199)`, !!nq && ['good', 'fair', 'poor'].includes(nq.level) && nq.onScreen && nq.inTl && nq.overlaps.length === 0 && nq.font >= 12 && nq.ping.samples > 0, nq);
     await snapshotOf(page, `race-${view}.png`);
     const hud = await read(page, () => { const r = (id) => document.getElementById(id)?.getBoundingClientRect(); const pad = !document.getElementById('t-pad').hidden; const b = r('t-throttle'); return { pad, throttle: b && { w: Math.round(b.width), h: Math.round(b.height), right: Math.round(b.right), bottom: Math.round(b.bottom) }, vw: innerWidth, vh: innerHeight, me: window.__game.localId.startsWith('p_') }; });
     c.ok(`${view}: online race HUD follows the server seat; touch pad ${VIEWS[view].hasTouch ? 'shown and on screen' : 'hidden'}`, hud.me && (VIEWS[view].hasTouch ? hud.pad && hud.throttle.right <= hud.vw && hud.throttle.bottom <= hud.vh : !hud.pad), hud);
@@ -708,6 +726,15 @@ async function layout(run, c) {
     await waitFor(page, () => window.__game.screen === 'pause', undefined, 5000).catch(() => null);
     const pm = await layoutFacts(page);
     c.ok(`${view}: race menu fits`, pm.fitsWidth && !pm.docScrollX, pm);
+    if (view === 'phoneNarrow') {
+      // #199: a bug report sent from the race carries the connection numbers (in `online`, a field every server accepts)
+      await page.locator('.fb-pause-link').click();
+      const ctx = await waitVal(page, () => document.querySelector('.fb-ctx pre')?.textContent || null, 10000);
+      const line = /^online: (.*)$/m.exec(ctx ?? '')?.[1] ?? '';
+      c.ok(`${view}: the feedback form's context names RTT, jitter, starved frames and reconnects (#199)`, /^available; rtt \d+ms \(\d+-\d+, n\d+\), jitter \d+ms, lost \d+, starved \d+\/\d+ \([\d.]+%\), maxgap \d+ms, reconnects 0$/.test(line) && line.length <= 300, { line, ctx });
+      await page.keyboard.press('Escape');
+      await waitFor(page, () => !document.querySelector('.fb-modal'), undefined, 5000).catch(() => null);
+    }
     await page.locator('#o-leave').click();
     await waitFor(page, () => window.__game.screen === 'title');
     await s.context.close();
