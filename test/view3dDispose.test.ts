@@ -14,7 +14,7 @@ class FakeRenderer {
   shadowMap = { enabled: false, type: 0 };
   outputColorSpace = ''; toneMapping = 0; toneMappingExposure = 1;
   info = { render: { calls: 0, triangles: 0, frame: 0 }, memory: { geometries: 0, textures: 0 } };
-  dispose = vi.fn(); forceContextLoss = vi.fn();
+  dispose = vi.fn(); forceContextLoss = vi.fn(); compile = vi.fn(() => new Set()); properties = { get: () => ({}) };
   constructor() { rendererMade.push(this); }
   setPixelRatio(): void {} setSize(): void {} render(): void {}
   getContext(): { getContextAttributes: () => { antialias: boolean } } { return { getContextAttributes: () => ({ antialias: false }) }; }

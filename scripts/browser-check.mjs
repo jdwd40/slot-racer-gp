@@ -1,7 +1,7 @@
 #!/usr/bin/env node
 // Bounded browser validation of the real game. Procedure and results: docs/validation.md.
 //
-//   node scripts/browser-check.mjs [tracks race controlled routing practice championship touch responsive touchrace reverse service lastchance stall queue autosg autobay localslot online memory gfxcost rendercost netbanner racelength carsetup debrief spectate qahook boot howto titletype titlelayout smoke]   functional checks (default: all)
+//   node scripts/browser-check.mjs [tracks race controlled routing practice championship touch responsive touchrace reverse service lastchance stall queue autosg autobay localslot online memory gfxcost rendercost shaderwarm netbanner racelength carsetup debrief spectate qahook boot howto titletype titlelayout smoke]   functional checks (default: all)
 //   node scripts/browser-check.mjs perf --label updated --machine "<name>"          frame-time capture
 //   node scripts/browser-check.mjs compare <baseline.json> <updated.json>           like-for-like comparison
 //
@@ -3471,6 +3471,124 @@ function glCounter() {
   window.requestAnimationFrame = (cb) => raf((ts) => { if (n.vclock) { vt = vt ? vt + n.vclock : ts; cb(vt); } else { vt = 0; cb(ts); } });
 }
 
+/** Counts WebGL program links (three.js links one per new shader program); after `__links.armed` each is listed with its shader. */
+function linkCounter() {
+  const L = (window.__links = { n: 0, armed: false, after: [], last: '' });
+  for (const C of [window.WebGLRenderingContext, window.WebGL2RenderingContext]) {
+    if (!C) continue;
+    const ss = C.prototype.shaderSource, lp = C.prototype.linkProgram;
+    C.prototype.shaderSource = function (sh, src) { const m = /#define SHADER_(?:TYPE|NAME) (\S+)/.exec(src); L.last = m ? m[1] : /packDepthToRGBA|DEPTH_PACKING/.test(src) ? 'depth' : '?'; if (/#define DOUBLE_SIDED/.test(src)) L.last += ' double-sided'; return ss.call(this, sh, src); };
+    C.prototype.linkProgram = function (...a) { L.n++; if (L.armed) L.after.push({ shader: L.last, screen: window.__game?.screen, raceTime: +(window.__game?.race?.raceTime ?? 0).toFixed(1) }); return lp.apply(this, a); };
+  }
+}
+
+/**
+ * Shader warm-up (#197): every program a race can use is made before the green light, so none compiles mid-race (a hitch of
+ * tens of ms on a phone). Per circuit and preset: a sprint race from the countdown to the results, the player on an autopilot
+ * under the corner speeds, with a stop-and-go and a pit stop served (the penalty-box and bay glows, the lane and pit arrows),
+ * the whole-circuit view with the player marker, a held driver's see-through car, and laps past every part of the circuit
+ * (under and over the bridges on circuit-4). WebGL program links and renderer.info.programs are counted at the green light
+ * and at the race end: no program may be made after the start. One case loads at Balanced and starts at Low, so the race
+ * start rebuilds the renderer without MSAA (#196) and the new renderer is warmed too.
+ */
+async function shaderwarm(run, c) {
+  const cases = [
+    { track: 'circuit-4', preset: 'balanced' }, { track: 'circuit-4', preset: 'low' },
+    { track: 'circuit-1', preset: 'balanced' }, { track: 'circuit-1', preset: 'low', from: 'balanced' },
+  ];
+  const results = [];
+  let s = null;
+  for (const k of cases) {
+    if (s) await s.context.close();
+    const name = `${k.track} ${k.from ? `${k.from} -> ` : ''}${k.preset}`;
+    s = await open(run, { preset: k.preset, fixtures: { 'srgp.graphics': k.from ?? k.preset, 'srgp.gfxAuto': 'manual', 'srgp.track': k.track, 'srgp.raceLength': JSON.stringify('sprint') } });
+    const { page } = s;
+    // the link counter goes in before the page's own scripts on the reload
+    await page.addInitScript(linkCounter);
+    await s.load();
+    if (await page.locator(`[data-preset="${k.preset}"]`).count()) await pickSetting(page, `[data-preset="${k.preset}"]`);
+    await waitFor(page, () => window.__game.view3d === 'ready', undefined, 60000);
+    const setup = await read(page, () => ({ track: window.__game.T.DEF.id, preset: window.__game.preset, len: window.__game.raceLen, info: window.__game.info() }));
+    await read(page, () => { window.__game.startSession('race'); window.__qa.noStall(); });
+    await waitFor(page, () => window.__game.screen === 'race');
+    await frames(page, 4);
+    // the green light: the countdown skipped by script (the lights are not drawn any differently), nothing drawn since
+    const green = await read(page, () => { const g = window.__game; g.advance(Math.max(0, g.race.goT - g.race.t) + 1 / 60); const i = g.info(); window.__links.armed = true; return { phase: g.race.phase, links: window.__links.n, programs: i.programs, antialias: i.antialias, shadows: i.shadows, warm: i.warm }; });
+    const drive = await read(page, async () => {
+      const g = window.__game, T = g.T, r = g.race, p = r.car(g.localId), scene = g.marker.parent;
+      const { lane, pit } = g.arrows;
+      const glows = []; scene.traverse((o) => { if (o.isMesh && o.material.forceSinglePass && o !== lane && o !== pit) glows.push(o); });
+      const seen = { lane: 0, pit: 0, glow: 0, pen: 0, bay: 0, full: 0, marker: 0, dimmed: 0, tow: 0, frames: 0 };
+      // the game's frame() asked for this frame first, so it has drawn when this callback runs
+      const drawn = () => new Promise((res) => requestAnimationFrame(res));
+      const look = () => {
+        seen.frames++;
+        if (lane.visible) seen.lane++;
+        if (pit.visible) seen.pit++;
+        if (glows.some((o) => o.visible && o.material.visible)) seen.glow++;
+        if (p.sgServing) seen.pen++;
+        if (p.mode === 'service') seen.bay++;
+        if (g.marker.visible) seen.marker++;
+        if (r.cars.some((x) => x.mode === 'tow')) seen.tow++;
+      };
+      // the corner-speed autopilot of the lag probe: under the planned speed, the pit lane and its automatic control left alone
+      const pilot = () => {
+        const s = T.wrapS(p.u), side = (p.change ? p.change.to : p.laneSide) < 0 ? -1 : 1;
+        const pr = r.profiles[`player:${side}`] ?? r.profiles[String(side)];
+        const n = pr.length, at = (x) => Math.floor(T.wrapS(x) / T.PROFILE_STEP) % n, ahead = p.v * 0.45;
+        const target = Math.min(pr[at(s)], pr[at(s + ahead / 2)], pr[at(s + ahead)]) * 0.97;
+        // in the bay, once the tank is full: a fresh Throttle press asks to leave
+        if (p.mode === 'service') { if (p.fuel >= 0.98 && !p.exitReq && !g.input.held('throttle')) g.input.press('qa', 'throttle'); else g.input.release('qa'); }
+        else if (p.mode !== 'race' || p.v < target - 0.2) g.input.press('qa', 'throttle'); else g.input.release('qa');
+      };
+      // the autopilot steers every simulation step, also inside the scripted fast-forward
+      const step0 = r.step.bind(r);
+      r.step = (dt, i) => { if (!p.finished) pilot(); else g.input.release('qa'); step0(dt, i); };
+      // a stop-and-go (the third strike) and a pit request with fuel to take on
+      p.offences = 2; r.offence(p, r.cars[1], 'rear'); r.cars[1].offences = 0;
+      p.fuel = 0.45; g.input.tap('pit');
+      const t0 = performance.now();
+      let step = 0;
+      while (r.phase !== 'done' && performance.now() - t0 < 240000) {
+        step++;
+        // the whole circuit for a while each lap (the marker shows there), and a held driver's see-through car on lap 2
+        const full = p.lapsDone % 2 === 1 && T.wrapS(p.u) < T.L / 3;
+        g.setView(full ? 'full' : 'follow');
+        if (full) seen.full++;
+        const held = p.lapsDone === 2 && T.wrapS(p.u) < T.L / 2;
+        r.cars[3].away = held; if (held) seen.dimmed++;
+        // around the pit lane and the box, short steps so each state is drawn
+        g.advance(p.mode !== 'race' || p.sgOwed > 0 || p.pitReq ? 0.1 : 0.8);
+        await drawn();
+        look();
+        if (p.finished && p.pitStops < 1) break;
+      }
+      r.cars[3].away = false;
+      r.step = step0;
+      g.input.release('qa');
+      // the results, drawn a little longer
+      await drawn(); await drawn(); look();
+      return { seen, steps: step, phase: r.phase, finished: p.finished, laps: p.lapsDone, pitStops: p.pitStops, sgOwed: p.sgOwed, offences: p.offences, screen: g.screen, wallSec: Math.round((performance.now() - t0) / 1000) };
+    });
+    await frames(page, 4);
+    const end = await read(page, () => { const i = window.__game.info(); return { links: window.__links.n, programs: i.programs, after: window.__links.after, warm: i.warm, screen: window.__game.screen }; });
+    const r = { name, setup: { track: setup.track, preset: setup.preset, len: setup.len }, green, drive, end };
+    results.push(r);
+    console.log(`    info  ${name}: ${JSON.stringify({ green: { links: green.links, programs: green.programs, warm: green.warm }, end: { links: end.links, programs: end.programs, warm: end.warm }, seen: drive.seen, laps: drive.laps, pitStops: drive.pitStops, wallSec: drive.wallSec })}`);
+    c.ok(`${name}: set up as asked (circuit, preset, sprint) and at the green light (${green.antialias ? 'MSAA' : 'no MSAA'}, shadows ${green.shadows ? 'on' : 'off'})`, setup.track === k.track && setup.preset === k.preset && setup.len === 'sprint' && green.phase === 'racing' && green.antialias === (k.preset !== 'low') && green.shadows === (k.preset !== 'low'), { setup, green });
+    c.ok(`${name}: the race ran to the end with a stop-and-go and a pit stop served`, drive.phase === 'done' && drive.finished && drive.pitStops >= 1 && drive.sgOwed === 0 && drive.laps >= 5, drive);
+    c.ok(`${name}: every normally hidden thing was drawn after the start (lane and pit arrows, a pit glow, the penalty box served, a bay stop, the whole-circuit view and marker, a held car)`, Object.entries(drive.seen).every(([key, n]) => key === 'tow' || n > 0), drive.seen);
+    c.ok(`${name}: no shader program was compiled after the green light`, end.links === green.links && end.after.length === 0, { atGreen: green.links, atEnd: end.links, after: end.after.slice(0, 12) });
+    if (green.programs === undefined) c.unavailable(`${name}: renderer.info.programs the same at the green light and the race end`, 'this build has no programs in __game.info() (older than #197)');
+    else c.ok(`${name}: renderer.info.programs the same at the green light and the race end`, green.programs > 0 && end.programs === green.programs, { atGreen: green.programs, atEnd: end.programs });
+    if (green.warm === undefined) c.unavailable(`${name}: the warm-up ran for this race and its programs were ready`, 'this build has no warm-up (older than #197)');
+    else c.ok(`${name}: the warm-up ran for this race and its programs were ready`, green.warm.runs >= 1 && end.warm.readyMs !== null, { green: green.warm, end: end.warm });
+    c.ok(`${name}: no page errors`, s.errors.length === 0, s.errors.slice(0, 5));
+  }
+  c.evidence.shaderwarm = results;
+  return s;
+}
+
 /**
  * Render-loop cost (#187), measured the same way on any build (so a baseline build can be run with --dist):
  * - JS allocated per frame during a race, from Chromium's sampling heap profiler (objects later collected by minor and major GC
@@ -5037,8 +5155,8 @@ async function audio(run, c) {
   return m;
 }
 
-const SCENARIOS = { tracks, race, controlled, routing, practice, championship, touch, responsive, touchrace, reverse, service, lastchance, stall, queue, autosg, autobay, localslot, online, memory, gfxcost, rendercost, netbanner, racelength, carsetup, debrief, spectate, qahook, boot, howto, titletype, titlelayout, smoke, audio };
-const USAGE = 'usage: browser-check.mjs [tracks|race|controlled|routing|practice|championship|touch|responsive|touchrace|reverse|service|lastchance|stall|queue|autosg|autobay|localslot|online|memory|gfxcost|rendercost|netbanner|racelength|carsetup|debrief|spectate|qahook|boot|howto|titletype|titlelayout|smoke|audio ...] | perf | compare <a.json> <b.json>\n'
+const SCENARIOS = { tracks, race, controlled, routing, practice, championship, touch, responsive, touchrace, reverse, service, lastchance, stall, queue, autosg, autobay, localslot, online, memory, gfxcost, rendercost, shaderwarm, netbanner, racelength, carsetup, debrief, spectate, qahook, boot, howto, titletype, titlelayout, smoke, audio };
+const USAGE = 'usage: browser-check.mjs [tracks|race|controlled|routing|practice|championship|touch|responsive|touchrace|reverse|service|lastchance|stall|queue|autosg|autobay|localslot|online|memory|gfxcost|rendercost|shaderwarm|netbanner|racelength|carsetup|debrief|spectate|qahook|boot|howto|titletype|titlelayout|smoke|audio ...] | perf | compare <a.json> <b.json>\n'
   + 'options: --dist <dir> --url <url> --commit <sha> --machine <name> --label <name> --viewport WxH --dpr N --preset low|balanced|high\n'
   + '         --seconds N --headed --channel <chrome|msedge> --out <dir> --max-minutes N';
 
