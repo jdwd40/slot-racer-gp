@@ -4,13 +4,14 @@ import { outOfTraffic } from './traffic';
 import { raceLength, type RaceLength, type RaceLengthId } from './raceLength';
 import { carSetup, isSetupId, DEFAULT_SETUP, type CarSetup, type SetupId } from './carSetup';
 import { DebriefCollector, type DriverDebrief } from './debrief';
-import { BRAKE, PEN, SERVICE_READY } from './raceConst';
+import { COAST, PEN, SERVICE_READY } from './raceConst';
+import { HUMAN_RISE, drive, slotStep } from './carDrive';
 import * as stall from './stall';
 import * as away from './away';
 import * as autoSg from './autoStopGo';
 import { AUTO, SG_STOP } from './autoStopGo';
 import * as rev from './reverse';
-import { REV, REV_CAP } from './reverse';
+import { REV } from './reverse';
 import * as squeeze from './squeeze';
 import { SQUEEZE } from './squeeze';
 import * as recover from './recover';
@@ -21,9 +22,9 @@ import { BrakeChecks, collisionOffence, convertQueuedStop, type OffenceCause } f
 // ACC, VMAX, DRAG, GRIP and AI_GRIP are Balanced's values, kept for the rules that are the same for every car (a coasting
 // retired car, the wording of tuning comments) and for tests; no car's dynamics read them. Coasting and braking are shared.
 const BAL = carSetup(DEFAULT_SETUP);
-export const ACC = BAL.acc, VMAX = BAL.vmax, COAST = 9, DRAG = BAL.drag;
-/** BRAKE (shared braking), PEN and SERVICE_READY: src/raceConst.ts (#141), a leaf the subsystem modules read them from */
-export { BRAKE, PEN, SERVICE_READY } from './raceConst';
+export const ACC = BAL.acc, VMAX = BAL.vmax, DRAG = BAL.drag;
+/** BRAKE and COAST (shared braking, coasting), PEN, SERVICE_READY: src/raceConst.ts (#141), a leaf the subsystem modules read */
+export { BRAKE, COAST, PEN, SERVICE_READY } from './raceConst';
 export const AI_GRIP = BAL.aiGrip;   // cornering speeds the Balanced AI aims for
 export const GRIP = BAL.grip;        // real grip of the slot for a Balanced car (well above the AI's target, so cars stick)
 /** Fuel burned per unit of track for a lap of length L. L is required: a default read from the displayed track would let it reach a race. */
@@ -1054,30 +1055,11 @@ export class Race {
       // a retired car has no driver: both pedals stay released and it coasts to a stop (COAST + drag, under 3 s from VMAX)
       else if (c.mode !== 'grid' && !c.retire) { const a = this.ai(c, dt); thrIn = a.t; brkIn = a.b; }
     }
-    const rise = c.human ? 4.5 : c.persona.rise, fall = 9;
-    c.throttle += Math.max(-fall * dt, Math.min(rise * dt, thrIn - c.throttle));
-    c.brake = brkIn;
+    // ---- pedals and longitudinal dynamics: src/carDrive.ts (#202), shared with an online page's prediction of its own car
+    drive(c, thrIn, brkIn, c.human ? HUMAN_RISE : c.persona.rise, autoV, dt);
     if (c.mode === 'grid') return;
     const thr = c.fuel > 0 ? c.throttle : 0;
-
-    // ---- longitudinal dynamics
-    const v0 = c.v;
     const revDrive = c.revOn && brkIn > 0;
-    if (revDrive) {
-      // reverse gear: back up gently to the cap (a car still rolling forward is braked to rest first)
-      c.v = v0 > 0 ? Math.max(0, v0 - BRAKE * dt) : Math.max(-REV_CAP, v0 - REV.acc * dt);
-    } else if (v0 < 0) {
-      // rolling backwards without reverse drive: Brake or Throttle stop it, releasing coasts it to rest; never a sign flip in one step
-      c.v = Math.min(0, v0 + (thrIn > 0 || brkIn > 0 ? BRAKE : COAST) * dt);
-    } else {
-      // the car's own setup (#133): drive and drag are its preset's, braking and coasting are everyone's
-      const S = c.setup;
-      const drive = thr * S.acc * Math.max(0, 1 - v0 / S.vmax);
-      const decel = (1 - thr) * COAST + brkIn * BRAKE + S.drag * v0 * v0;
-      c.v = Math.max(0, v0 + (drive - decel) * dt);
-    }
-    // the controller tracks its target: braking stops at it, driving never passes it
-    if (autoV !== null && v0 >= 0) c.v = v0 > autoV ? Math.max(c.v, autoV) : Math.min(c.v, autoV);
 
     // ---- automatic caps (pit limiter, squeeze priority, pit exit yield)
     const s0 = this.s(c);
@@ -1107,8 +1089,7 @@ export class Race {
     if (c.v > cap) c.v = Math.max(cap, c.v - SQUEEZE.brake * dt);
 
     // ---- move along slot
-    const k = this.T.curvature(s0);
-    let ds = (c.v * dt) / Math.max(0.3, 1 - k * c.d);
+    let ds = slotStep(this.T, s0, c.d, c.v, dt);
     if (ds < 0) ds = rev.reverseTravel(this, c, s0, ds);
     const prevD = c.d;
     const u0 = c.u;

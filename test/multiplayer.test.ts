@@ -16,6 +16,7 @@ import reverseSrc from '../src/reverse.ts?raw';
 import squeezeSrc from '../src/squeeze.ts?raw';
 import recoverSrc from '../src/recover.ts?raw';
 import collisionPenaltiesSrc from '../src/collisionPenalties.ts?raw';
+import carDriveSrc from '../src/carDrive.ts?raw';
 import raceConstSrc from '../src/raceConst.ts?raw';
 import trackSrc from '../src/track.ts?raw';
 import * as T from '../src/track';
@@ -480,10 +481,10 @@ describe('authoritative state', () => {
     // src/traffic.ts (#74 review): the one out-of-traffic predicate the race core and the pit traffic share; src/raceLength.ts
     // (#132): the race-length preset table, plain data; src/carSetup.ts (#133): the car-setup preset table, plain data;
     // src/debrief.ts (#134): the post-race metrics collector, read-only observation of the race (type imports of race only);
-    // the race rules moved out of the Race class (#141): src/stall.ts, src/away.ts, src/autoStopGo.ts, src/reverse.ts, src/squeeze.ts, src/recover.ts, and src/raceConst.ts (the tuning they share)
-    const core = ['./track', './pit', './pitConst', './race', './traffic', './raceLength', './carSetup', './debrief', './raceConst', './stall', './away', './autoStopGo', './reverse', './squeeze', './recover', './collisionPenalties'];
+    // the race rules moved out of the Race class (#141): src/stall.ts, src/away.ts, src/autoStopGo.ts, src/reverse.ts, src/squeeze.ts, src/recover.ts, and src/raceConst.ts (the tuning they share); src/carDrive.ts (#202): one step of pedals and speed, which an online page's own-car prediction runs too
+    const core = ['./track', './pit', './pitConst', './race', './traffic', './raceLength', './carSetup', './debrief', './raceConst', './stall', './away', './autoStopGo', './reverse', './squeeze', './recover', './collisionPenalties', './carDrive'];
     const subsystems = [stallSrc, awaySrc, autoStopGoSrc, reverseSrc, squeezeSrc, recoverSrc, collisionPenaltiesSrc];
-    for (const src of [raceSrc, pitSrc, pitConstSrc, trackSrc, trafficSrc, raceLengthSrc, carSetupSrc, debriefSrc, raceConstSrc, ...subsystems]) {
+    for (const src of [raceSrc, pitSrc, pitConstSrc, trackSrc, trafficSrc, raceLengthSrc, carSetupSrc, debriefSrc, raceConstSrc, carDriveSrc, ...subsystems]) {
       const imports = [...src.matchAll(/from '([^']+)'/g)].map((m) => m[1]);
       expect(imports.every((x) => core.includes(x))).toBe(true);
       expect(src).not.toMatch(/\b(window|document|localStorage|requestAnimationFrame|AudioContext|performance)\b\./);
