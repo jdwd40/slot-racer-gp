@@ -194,3 +194,15 @@ describe('online: the rules travel with the race', () => {
     }
   });
 });
+
+describe('a connected championship keeps its rules', () => {
+  it('the rules chosen when it starts are kept for every later round; a new championship takes the rules chosen then', async () => {
+    const { memStorage } = await import('./helpers');
+    vi.stubGlobal('localStorage', memStorage());
+    const { champRules } = await import('../src/menu/online');
+    expect(champRules('c1', { stopGo: true, fuel: false })).toEqual({ stopGo: true, fuel: false });
+    expect(champRules('c1', { stopGo: false, fuel: true })).toEqual({ stopGo: true, fuel: false });
+    expect(champRules('c2', { stopGo: false, fuel: true })).toEqual({ stopGo: false, fuel: true });
+    vi.unstubAllGlobals();
+  });
+});

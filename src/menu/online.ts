@@ -83,6 +83,20 @@ export interface OnlineDeps {
   bindSettings(): void;
 }
 
+/**
+ * The race rules (#212) a connected championship races every round with: fixed when it is first started here, by its id, as
+ * a local championship keeps its own (Championship.rules). A new championship id replaces the stored one.
+ */
+const CCHAMP_RULES_KEY = 'srgp.cchampRules';
+export function champRules(id: string, now: RaceRules): RaceRules {
+  try {
+    const v = JSON.parse(localStorage.getItem(CCHAMP_RULES_KEY) ?? 'null') as { id?: unknown; rules?: unknown } | null;
+    if (v && v.id === id) return { ...rulesOr(v.rules) };
+    localStorage.setItem(CCHAMP_RULES_KEY, JSON.stringify({ id, rules: now }));
+  } catch { /* storage unavailable: this round races the rules chosen now */ }
+  return now;
+}
+
 /** The online screens bound to the hub: called once by src/main.ts. */
 export function createOnline(hub: OnlineDeps) {
   const { overlay, accounts, spec, netGuard, NAME_KEY, NLIV_KEY, me, enter, resume, toMenu, showTitle, closeNetWait, skipToResults, netName, netLivery, netLengths, netLength, netSetups, netSetup,
@@ -181,7 +195,7 @@ export function createOnline(hub: OnlineDeps) {
       // the championship's length is chosen when its first round is started, and every later round keeps it (#132)
       const length = connectedChampLength() ?? keepConnectedChampLength(c, netLength());
       // each round's setup is the one chosen for it here (#133): a new choice is allowed between rounds, never during one
-      void netBegin((s) => s.create(w.n, 'championship', { track: R.CHAMP_TRACKS[c.round - 1], length, ...rules() }, netLivery(), w.expect, c, netSetup()));
+      void netBegin((s) => s.create(w.n, 'championship', { track: R.CHAMP_TRACKS[c.round - 1], length, ...champRules(c.id, rules()) }, netLivery(), w.expect, c, netSetup()));
     });
     overlay.querySelector('#n-back')!.addEventListener('click', () => { hub.netNotice = ''; showTitle(); });
   }
