@@ -182,3 +182,26 @@ describe('race length (#132)', () => {
     expect(R.loadChamp()!.length).toBe('standard');
   });
 });
+
+describe('race rules defaults (#215)', () => {
+  it('a fresh offline setup has both rules off; online rooms keep both on; each is remembered on its own', () => {
+    expect(R.savedRules()).toEqual({ stopGo: false, fuel: false });
+    expect(R.savedNetRules()).toEqual({ stopGo: true, fuel: true });
+    // switching one offline rule on leaves the other off and leaves the online rules alone
+    R.saveRules({ stopGo: true, fuel: false });
+    expect(R.savedRules()).toEqual({ stopGo: true, fuel: false });
+    R.saveRules({ stopGo: false, fuel: true });
+    expect(R.savedRules()).toEqual({ stopGo: false, fuel: true });
+    expect(R.savedNetRules()).toEqual({ stopGo: true, fuel: true });
+    // a choice made online (stored where #212 kept every choice) does not change the offline default
+    R.saveNetRules({ stopGo: false, fuel: true });
+    localStorage.removeItem('srgp.offlineRules');
+    expect(R.savedRules()).toEqual({ stopGo: false, fuel: false });
+    expect(R.savedNetRules()).toEqual({ stopGo: false, fuel: true });
+  });
+  it('a championship started with the offline defaults races every round with both off', () => {
+    const c = R.newChamp('blaze', 'JD', 'standard', 'balanced', R.savedRules());
+    R.saveChamp(c);
+    expect(R.loadChamp()!.rules).toEqual({ stopGo: false, fuel: false });
+  });
+});

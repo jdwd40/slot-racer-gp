@@ -174,6 +174,7 @@ export interface ControlsDeps {
   readonly touchMode: TouchMode;
   raceLen: RaceLengthId;
   raceRules: Readonly<RaceRules>;
+  netRules: Readonly<RaceRules>;
   carSetupId: SetupId;
   setPreset(id: PresetId): void;
   setTouchMode(m: TouchMode): void;
@@ -247,10 +248,15 @@ export function createControls(hub: ControlsDeps) {
       });
     });
   }
-  /** Remember race rules picked anywhere (title, online menu, a room the driver hosts) for the next setup (#212). */
+  /** Remember the race rules picked on the title for the next offline setup (#212; both off until changed, #215). */
   function chooseRules(r: Readonly<RaceRules>): void {
     hub.raceRules = rulesOr(r);
     R.saveRules(hub.raceRules);
+  }
+  /** Remember the rules picked in the online menu or a hosted lobby for the next room (both on until changed). */
+  function chooseNetRules(r: Readonly<RaceRules>): void {
+    hub.netRules = rulesOr(r);
+    R.saveNetRules(hub.netRules);
   }
 
   /** Show the chosen setup's strength and cost under its selector. */
@@ -294,5 +300,5 @@ export function createControls(hub: ControlsDeps) {
     });
   }
 
-  return { bindHowTo, bindTips, bindRadios, chooseLength, bindRules, chooseRules, syncSetupDesc, chooseSetup, autoNoteHtml, settingsHtml, syncPresetRadios, bindSettings };
+  return { bindHowTo, bindTips, bindRadios, chooseLength, bindRules, chooseRules, chooseNetRules, syncSetupDesc, chooseSetup, autoNoteHtml, settingsHtml, syncPresetRadios, bindSettings };
 }

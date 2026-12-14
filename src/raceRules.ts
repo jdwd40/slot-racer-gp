@@ -13,6 +13,8 @@ export type RuleId = keyof RaceRules;
 export const RULE_IDS: readonly RuleId[] = Object.freeze(['stopGo', 'fuel'] as const);
 
 export const DEFAULT_RULES: Readonly<RaceRules> = Object.freeze({ stopGo: true, fuel: true });
+/** #215: a fresh offline setup (title races and championships) starts with both rules off; online rooms keep DEFAULT_RULES. */
+export const OFFLINE_RULES: Readonly<RaceRules> = Object.freeze({ stopGo: false, fuel: false });
 
 /** Rules from anything: each flag that is not exactly `false` is on (so a missing or malformed value is the default). */
 export function rulesOr(x: unknown): Readonly<RaceRules> {
