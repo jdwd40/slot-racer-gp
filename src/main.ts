@@ -79,8 +79,8 @@ let localSlot = 0;
  * championship races the length it was started with (champ.length), never this; practice has no lap target at all.
  */
 let raceLen: RaceLengthId = R.savedLength();
-/** The race rules (#212) for new local races, championships and online rooms: remembered on this device (srgp.rules). */
-let raceRules = R.savedRules();
+/** The race rules (#212) for new local races and championships (both off until changed, #215), and for online rooms (both on). */
+let raceRules = R.savedRules(), netRules = R.savedNetRules();
 /**
  * The car setup chosen for local races, practice and new online seats (#133): remembered on this device (srgp.setup). A
  * championship races the setup in its save (champ.setup), which can be changed between rounds, never during one.
@@ -254,12 +254,13 @@ function closeHowTo(): void {
 }
 
 // the menu controls (#141, src/menu/controls.ts): bound to this overlay and to the settings state below
-const { bindHowTo, bindTips, bindRadios, chooseLength, bindRules, chooseRules, syncSetupDesc, chooseSetup, settingsHtml, bindSettings } = createControls({
+const { bindHowTo, bindTips, bindRadios, chooseLength, bindRules, chooseRules, chooseNetRules, syncSetupDesc, chooseSetup, settingsHtml, bindSettings } = createControls({
   overlay, autoQuality,
   get preset() { return preset; },
   get touchMode() { return touchMode; },
   get raceLen() { return raceLen; }, set raceLen(v) { raceLen = v; },
   get raceRules() { return raceRules; }, set raceRules(v) { raceRules = v; },
+  get netRules() { return netRules; }, set netRules(v) { netRules = v; },
   get carSetupId() { return carSetupId; }, set carSetupId(v) { carSetupId = v; },
   setPreset, setTouchMode, openHowTo,
 });
@@ -1140,10 +1141,10 @@ const { showOnline, awardsHtml, showLobby, showNetMenu, showNetWait, renderNetWa
   get onlinePending() { return onlinePending; }, set onlinePending(v) { onlinePending = v; },
   get race() { return race; },
   get localId() { return localId; },
-  get raceRules() { return raceRules; },
+  get raceRules() { return netRules; }, // the online screens choose a room's rules (#215: on until changed)
   me, enter, resume, toMenu, showTitle: () => showTitle(), closeNetWait, skipToResults, netName, netLivery, netLengths, netLength, netSetups, netSetup,
   connectedChamp, connectedChampLength, keepConnectedChampLength, accountsOn, entryIdentity, say, netBegin, netPbBefore,
-  bindHowTo, bindRadios, chooseLength, bindRules, chooseRules, syncSetupDesc, chooseSetup, settingsHtml, bindSettings,
+  bindHowTo, bindRadios, chooseLength, bindRules, chooseRules: chooseNetRules, syncSetupDesc, chooseSetup, settingsHtml, bindSettings,
 });
 const { accountEntryHtml, showAccount, localCareerNote } = createAccount({
   overlay, accounts,

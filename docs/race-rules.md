@@ -1,6 +1,8 @@
 # Race rules: stop-and-go and fuel on or off (#212)
 
-Two independent switches, chosen before a race and fixed for it. Both are **on** by default, which is the game exactly as it was before #212. They live in `src/raceRules.ts` (`RaceRules`, `DEFAULT_RULES`, `rulesOr`) and are shared by the race core, the browser and the room server.
+Two independent switches, chosen before a race and fixed for it. They live in `src/raceRules.ts` (`RaceRules`, `DEFAULT_RULES`, `OFFLINE_RULES`, `rulesOr`) and are shared by the race core, the browser and the room server.
+
+**Defaults (#215).** A fresh **offline** setup (title races and new championships) starts with **both off** (`OFFLINE_RULES`); the driver can turn either on, independently, before starting. **Online** rooms keep **both on** (`DEFAULT_RULES`, the game exactly as it was before #212): the online menu, a hosted lobby and the room server default to it, and a race or a value with a rule missing reads as on (`rulesOr`).
 
 | Rule | Off means |
 | --- | --- |
@@ -11,9 +13,9 @@ All four combinations are covered in `test/raceRules.test.ts`, including serving
 
 ## Choosing them
 
-- **Title:** a **Race rules** link in the row with Settings and How to play opens a panel with a **Stop-and-go** and a **Fuel** switch (`role="switch"`, each showing On or Off) and a note on what each turns off. While a rule is off the link names the rules (`Race rules · Stop-and-go On · Fuel Off`). It is a link rather than a row beside Race length so Start Race stays on screen without scrolling on a 360×640 phone (`titlelayout`). The choice is remembered on the device (`srgp.rules`) and shared with the online menu. Changing it rebuilds the grid shown behind the menu, like the length and setup.
+- **Title:** a **Race rules** link in the row with Settings and How to play opens a panel with a **Stop-and-go** and a **Fuel** switch (`role="switch"`, each showing On or Off) and a note on what each turns off. While a rule is off (so by default) the link names the rules (`Race rules · Stop-and-go Off · Fuel Off`). It is a link rather than a row beside Race length so Start Race stays on screen without scrolling on a 360×640 phone (`titlelayout`). The choice is remembered on the device (`srgp.offlineRules`; both off until changed). It is kept apart from the online menu's (#215). Changing it rebuilds the grid shown behind the menu, like the length and setup.
 - **Championship:** a new championship keeps the rules it starts with for every round (`Championship.rules`; saves from before #212 load with both on). The Continue button names them when one is off.
-- **Online menu:** the same switches set the rules of a new room, a connected solo race or a connected championship's first round; later rounds of that championship keep the rules it started with (`srgp.cchampRules`, by championship id).
+- **Online menu:** its own switches (remembered as `srgp.rules`, where #212 kept every choice; both on until changed) set the rules of a new room, a connected solo race or a connected championship's first round; later rounds of that championship keep the rules it started with (`srgp.cchampRules`, by championship id).
 - **Lobby:** the host has the switches. Every other driver sees the rules as text (`Stop-and-go On · Fuel Off`) before Ready, and a change clears their Ready like any other settings change. The server applies the same rules to every car, AI included. They cannot change during a race (`bad_state`); a rematch keeps them, and the host may change them again on the results screen.
 
 ## Online

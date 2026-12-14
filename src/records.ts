@@ -3,7 +3,7 @@
 // `srgp.` prefix and degrades silently when storage is unavailable.
 import * as T from './track';
 import { DEFAULT_LENGTH, isRaceLengthId, lengthOr, type RaceLengthId } from './raceLength';
-import { DEFAULT_RULES, rulesOr, type RaceRules } from './raceRules';
+import { DEFAULT_RULES, OFFLINE_RULES, rulesOr, type RaceRules } from './raceRules';
 import { DEFAULT_SETUP, currentTag, isSetupId, recordTag, sameTag, setupOr, type SetupId, type SetupTag } from './carSetup';
 
 export const ANON = 'Annon';
@@ -210,10 +210,14 @@ export function savedLength(): RaceLengthId { return lengthOr(get<unknown>(LENGT
 export function saveLength(id: RaceLengthId): void { if (isRaceLengthId(id)) set(LENGTH_KEY, id); }
 
 // ---------------------------------------------------------------- race rules (#212)
-const RULES_KEY = 'srgp.rules';
-/** The race rules last chosen on this device (local and online setup share them); both on when none or unreadable. */
-export function savedRules(): Readonly<RaceRules> { return rulesOr(get<unknown>(RULES_KEY, DEFAULT_RULES)); }
+const RULES_KEY = 'srgp.offlineRules';
+/** The race rules last chosen for offline races on this device; both off when none or unreadable (#215). */
+export function savedRules(): Readonly<RaceRules> { return rulesOr(get<unknown>(RULES_KEY, OFFLINE_RULES)); }
 export function saveRules(r: RaceRules): void { set(RULES_KEY, { ...rulesOr(r) }); }
+const NET_RULES_KEY = 'srgp.rules';
+/** The race rules last chosen in the online menu or a hosted lobby (#212); both on when none or unreadable. */
+export function savedNetRules(): Readonly<RaceRules> { return rulesOr(get<unknown>(NET_RULES_KEY, DEFAULT_RULES)); }
+export function saveNetRules(r: RaceRules): void { set(NET_RULES_KEY, { ...rulesOr(r) }); }
 
 // ---------------------------------------------------------------- car setup (#133)
 const SETUP_KEY = 'srgp.setup';
