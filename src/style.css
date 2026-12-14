@@ -53,6 +53,7 @@ button:focus-visible { outline: 2px solid #fff; outline-offset: 2px; }
 /* laps of fuel left (#87): right of the fuel bar, muted unless it is short of the flag (orange) or under a lap (red); never blinks */
 .fuellaps { flex: none; min-width: 74px; margin-left: 8px; font-size: 12px; font-weight: 800; color: #d1d5db; white-space: nowrap; text-align: right; font-variant-numeric: tabular-nums; }
 .fuellaps[hidden] { display: none; }
+.meter[hidden] { display: none; }
 .fuellaps.short { color: #fb923c; }
 .fuellaps.low { color: #f87171; }
 .fuellaps .fl-short { display: none; }
@@ -218,6 +219,8 @@ small { color: #9ca3af; font-weight: 500; }
 .card.title .tab { padding: 6px 12px; }
 .card.title .tab.len { min-width: 0; line-height: 1.2; }
 .card.title .tab.len .sub { font-weight: 600; opacity: 0.85; }
+/* #212 the two race-rules switches are one width, so On and Off never make one look like the bigger choice */
+.tab.len.rule, .card.title .tab.len.rule { min-width: 112px; }
 .card.title .car { padding: 6px 12px; }
 .card.title .cta.small { font-size: 16px; }
 .card.title .cta .sub { font-size: 16px; font-weight: 600; }
@@ -259,7 +262,8 @@ small { color: #9ca3af; font-weight: 500; }
 
 /* touch mode: body.touch. Gesture suppression stays on .tbtn and the HUD's buttons; menus and the track view keep scrolling and zoom */
 .touch-only, .touch-legend { display: none; }
-.touch { --eT: max(8px, var(--sat)); --gap: 14px; --hold: clamp(112px, 17vw, 168px); --thr: clamp(128px, 20vw, 190px); --tap-w: 84px; --tap-h: 56px; --mini-w: 138px; --mini-h: 120px; --tools-w: 112px; }
+/* #213: Lane and Pit (and Defer) are a thumb-sized 96 px or more wide and 60–72 px tall, stacked with --tap-gap between them */
+.touch { --eT: max(8px, var(--sat)); --gap: 14px; --hold: clamp(112px, 17vw, 168px); --thr: clamp(128px, 20vw, 190px); --tap-w: clamp(96px, 11vw, 116px); --tap-h: clamp(60px, 15vh, 72px); --tap-gap: 16px; --mini-w: 138px; --mini-h: 120px; --tools-w: 112px; }
 .touch #b-view, .touch #b-pause, .touch .controls, .touch .cta small, .touch .cta .sub { display: none; }
 .touch .btn.touch-only { display: inline-flex; align-items: center; justify-content: center; gap: 6px; }
 .touch .touch-legend { display: grid; }
@@ -284,13 +288,15 @@ small { color: #9ca3af; font-weight: 500; }
 .tbtn b { font-size: 15px; font-weight: 800; letter-spacing: 0.5px; }
 .tbtn small { color: #e5e7eb; font-size: 11px; font-weight: 700; }
 .tbtn.hold b { font-size: 18px; }
+#t-lane b, #t-pit b, #t-defer b { font-size: 17px; }
+#t-lane small, #t-pit small, #t-defer small { font-size: 12px; }
 #t-brake { left: var(--eL); bottom: var(--eB); width: var(--hold); height: var(--hold); }
 #t-throttle { right: var(--eR); bottom: var(--eB); width: var(--thr); height: var(--thr); }
 #t-lane, #t-pit { left: calc(var(--eL) + var(--hold) + var(--gap)); width: var(--tap-w); height: var(--tap-h); }
 #t-lane { bottom: var(--eB); }
-#t-pit { bottom: calc(var(--eB) + var(--tap-h) + var(--gap)); }
+#t-pit { bottom: calc(var(--eB) + var(--tap-h) + var(--tap-gap)); }
 /* Defer appears above Pit only while a pit visit can be put back a lap */
-#t-defer { left: calc(var(--eL) + var(--hold) + var(--gap)); width: var(--tap-w); height: var(--tap-h); bottom: calc(var(--eB) + (var(--tap-h) + var(--gap)) * 2); border: 4px dashed #fb923c; }
+#t-defer { left: calc(var(--eL) + var(--hold) + var(--gap)); width: var(--tap-w); height: var(--tap-h); bottom: calc(var(--eB) + (var(--tap-h) + var(--tap-gap)) * 2); border: 4px dashed #fb923c; }
 #t-defer[hidden] { display: none; }
 /* pressed: shrinks and gains a heavy outline. Armed, routed, override and compulsory: each has its own border shape as well as its word */
 .tbtn.down, .touch .btn.touch-only.down { transform: scale(0.92); outline: 4px solid #fff; outline-offset: 1px; background: rgba(255,255,255,0.28); }
@@ -300,6 +306,8 @@ small { color: #9ca3af; font-weight: 500; }
 .tbtn[data-cue='compulsory'] { border: 6px double #f87171; }
 .tbtn[data-cue='held'] { border: 4px dashed #fb923c; }
 .tbtn[data-cue='reverse'] { border: 4px solid #f4f4f5; }
+/* fuel off (#212): Pit has no fuel stop to ask for until a stop-and-go is owed */
+.tbtn[data-cue='nofuel'] { opacity: 0.55; border-style: dotted; }
 /* the view and zoom row is wide in touch mode, so the times sit beside the standings instead of centred. They follow the
    standings in a row rather than at a fixed offset: the standings panel grows with the penalty and fuel flags on its rows (#126) */
 @media (min-width: 701px) and (max-width: 1100px) and (min-height: 501px) {
@@ -399,9 +407,9 @@ small { color: #9ca3af; font-weight: 500; }
 }
 /* phone portrait: Lane and Pit stand between the two holds, with the meters and messages in a band above all three */
 @media (orientation: portrait) and (max-width: 600px) {
-  .touch { --gap: 10px; --hold: clamp(92px, 29vw, 130px); --thr: clamp(104px, 33vw, 150px); --tap-w: clamp(56px, 22vw, 96px); --tap-h: 52px; }
-  .touch .dock { left: var(--eL); right: var(--eR); bottom: calc(var(--eB) + max(var(--thr), var(--tap-h) * 2 + var(--gap)) + var(--gap)); }
-  .touch #hud.defer .dock { bottom: calc(var(--eB) + max(var(--thr), var(--tap-h) * 3 + var(--gap) * 2) + var(--gap)); }
+  .touch { --gap: 10px; --hold: clamp(92px, 29vw, 130px); --thr: clamp(104px, 33vw, 150px); --tap-w: clamp(64px, 23vw, 100px); --tap-h: 60px; --tap-gap: 12px; }
+  .touch .dock { left: var(--eL); right: var(--eR); bottom: calc(var(--eB) + max(var(--thr), var(--tap-h) * 2 + var(--tap-gap)) + var(--gap)); }
+  .touch #hud.defer .dock { bottom: calc(var(--eB) + max(var(--thr), var(--tap-h) * 3 + var(--tap-gap) * 2) + var(--gap)); }
   .touch .dock .bl { max-width: none; }
   .toast, .touch .toast { top: calc(var(--eT) + 64px + var(--mini-h)); }
   .lights { top: calc(var(--eT) + 136px + var(--mini-h)); }
@@ -436,6 +444,8 @@ small { color: #9ca3af; font-weight: 500; }
    --chip-cap; the chips come in priority order). Chips go up to 11 px. Without touch the race instructions take the slot right
    of the meter panel at any width, as they do from 601 px wide */
 @media (max-height: 340px) and (orientation: landscape) {
+  /* #213: Lane, Pit and Defer keep their 56 px height and 14 px gap here, so the three stacked stay below the message */
+  .touch { --tap-h: 56px; --tap-gap: 14px; }
   .lights { top: var(--eT); left: auto; right: calc(var(--eR) + var(--tools-w) + 8px); transform: none; gap: 4px; padding: 6px 8px; }
   .lights i { width: 18px; height: 18px; }
   .toast, .touch .toast { top: calc(var(--eT) + 48px); left: var(--eL); right: calc(var(--eR) + var(--mini-w) + 8px); width: max-content; max-width: calc(100% - var(--eL) - var(--eR) - var(--mini-w) - 8px); margin: 0 auto; transform: translateY(-10px); }

@@ -131,7 +131,7 @@ export class Hud {
         <div id="h-status" class="status"></div>
         <div class="panel bl">
           <div class="meter"><span class="lbl" data-t="hud.throttle"></span><div class="bar"><div id="h-thr" class="fill thr"></div></div></div>
-          <div class="meter"><span class="lbl" data-t="hud.fuel"></span><div class="bar"><div id="h-fuel" class="fill fuel"></div><div id="h-fuelpct" class="pct"></div></div><span id="h-fuellaps" class="fuellaps" role="img" hidden><span class="fl-long"></span><span class="fl-short"></span></span></div>
+          <div class="meter" id="h-fuelm"><span class="lbl" data-t="hud.fuel"></span><div class="bar"><div id="h-fuel" class="fill fuel"></div><div id="h-fuelpct" class="pct"></div></div><span id="h-fuellaps" class="fuellaps" role="img" hidden><span class="fl-long"></span><span class="fl-short"></span></span></div>
           <div id="h-chips" class="chips"></div>
         </div>
       </div>
@@ -324,12 +324,18 @@ export class Hud {
       this.set('h-best', fmt(p.bestLap));
     }
     (this.el['h-thr'] as HTMLElement).style.width = `${(p.throttle * 100).toFixed(0)}%`;
-    const fe = this.el['h-fuel'] as HTMLElement;
-    fe.style.width = `${(p.fuel * 100).toFixed(1)}%`;
-    const low = p.fuel < LOW_FUEL;
-    fe.classList.toggle('low', low);
-    this.set('h-fuelpct', `${Math.round(p.fuel * 100)}%`);
-    this.fuelLaps(race, p, practice);
+    // fuel off (#212): the tank never drains, so the fuel meter, its laps figure and the low-fuel warning are hidden
+    const fuelOn = race.rules.fuel;
+    const fm = this.el['h-fuelm'];
+    if (fm.hidden === fuelOn) fm.hidden = !fuelOn;
+    const low = fuelOn && p.fuel < LOW_FUEL;
+    if (fuelOn) {
+      const fe = this.el['h-fuel'] as HTMLElement;
+      fe.style.width = `${(p.fuel * 100).toFixed(1)}%`;
+      fe.classList.toggle('low', low);
+      this.set('h-fuelpct', `${Math.round(p.fuel * 100)}%`);
+      this.fuelLaps(race, p, practice);
+    }
 
     // one list, emptied and refilled each frame (#187)
     const chips = this.chips;
@@ -375,7 +381,9 @@ export class Hud {
     if (rev) chips.push(`<span class="chip rev">R ${t('hud.reverse')}</span>`);
     this.set('h-chips', capChips(chips, this.chipCap, this.touch).join(''), true);
     this.cue('lane', laneCue(p, route));
-    this.cue('pit', p.finished ? 'idle' : pitCue(p, held));
+    const pc = p.finished ? 'idle' : pitCue(p, held);
+    // fuel off (#212): with nothing owed, Pit asks for nothing, and shows so
+    this.cue('pit', pc === 'idle' && !race.rules.fuel ? 'nofuel' : pc);
     const dEl = this.el['t-defer'];
     if (dEl.hidden === canDefer) dEl.hidden = !canDefer;
     this.root.classList.toggle('defer', canDefer);

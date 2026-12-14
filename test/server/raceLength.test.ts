@@ -81,7 +81,7 @@ describe('room settings', () => {
   it('a room is Standard unless asked otherwise; an unknown preset is refused; every driver sees the name and count', () => {
     const h = harness();
     const std = lobby(h, 2);
-    expect(std.room.publicRoom().settings).toEqual({ track: 'circuit-1', aiFill: false, length: 'standard' });
+    expect(std.room.publicRoom().settings).toEqual({ track: 'circuit-1', aiFill: false, length: 'standard', stopGo: true, fuel: true });
     const end = lobby(h, 2, { length: 'endurance' });
     // the host's page hears it with the joiner's arrival; the joiner gets it in its own `joined` reply
     expect(pub(end.peers[0]).settings.length).toBe('endurance');
@@ -227,7 +227,7 @@ describe('races at every length', () => {
     expect([s.room.race!.targetLaps, s.room.race!.finishWindow, s.room.race!.timeLimit]).toEqual([26, 240, 2400]);
     const c = h.mgr.create(new FakePeer(), { name: 'C', accountId: null, mode: 'championship', settings: { track: 'circuit-2', length: 'sprint' }, championship: { id: 'cc-1', round: 2 }, lengths: LENGTH_SET });
     if (!c.ok) throw new Error(c.code);
-    expect(c.room.publicRoom().settings).toEqual({ track: 'circuit-2', aiFill: true, length: 'sprint' });
+    expect(c.room.publicRoom().settings).toEqual({ track: 'circuit-2', aiFill: true, length: 'sprint', stopGo: true, fuel: true });
     expect(c.room.handle(c.participant, { t: 'settings', settings: { length: 'endurance' } }, h.now)).toMatchObject({ code: 'bad_settings' });
     expect(c.room.handle(c.participant, { t: 'settings', settings: { length: 'sprint' } }, h.now)).toBe(null);
     c.room.handle(c.participant, { t: 'start' }, h.now);

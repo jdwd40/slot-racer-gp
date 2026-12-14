@@ -79,6 +79,8 @@ let localSlot = 0;
  * championship races the length it was started with (champ.length), never this; practice has no lap target at all.
  */
 let raceLen: RaceLengthId = R.savedLength();
+/** The race rules (#212) for new local races, championships and online rooms: remembered on this device (srgp.rules). */
+let raceRules = R.savedRules();
 /**
  * The car setup chosen for local races, practice and new online seats (#133): remembered on this device (srgp.setup). A
  * championship races the setup in its save (champ.setup), which can be changed between rounds, never during one.
@@ -99,7 +101,7 @@ function newRace(): Race {
   // the lap target is fixed for this race when it is built: a later change of the setting only affects the next race.
   // runOn 'watch' (#135): once the player is done the field races on live so it can be watched (Skip to results finishes it
   // through the same synchronous run-on as before, with the same result)
-  return new Race({ roster, track: T.DEF.id, length: mode === 'champ' && champ ? champ.length : raceLen, runOn: 'watch' });
+  return new Race({ roster, track: T.DEF.id, length: mode === 'champ' && champ ? champ.length : raceLen, rules: mode === 'champ' && champ ? champ.rules : raceRules, runOn: 'watch' });
 }
 let race = newRace();
 const me = (): Car => race.car(localId) ?? race.cars[0];
@@ -252,11 +254,12 @@ function closeHowTo(): void {
 }
 
 // the menu controls (#141, src/menu/controls.ts): bound to this overlay and to the settings state below
-const { bindHowTo, bindTips, bindRadios, chooseLength, syncSetupDesc, chooseSetup, settingsHtml, bindSettings } = createControls({
+const { bindHowTo, bindTips, bindRadios, chooseLength, bindRules, chooseRules, syncSetupDesc, chooseSetup, settingsHtml, bindSettings } = createControls({
   overlay, autoQuality,
   get preset() { return preset; },
   get touchMode() { return touchMode; },
   get raceLen() { return raceLen; }, set raceLen(v) { raceLen = v; },
+  get raceRules() { return raceRules; }, set raceRules(v) { raceRules = v; },
   get carSetupId() { return carSetupId; }, set carSetupId(v) { carSetupId = v; },
   setPreset, setTouchMode, openHowTo,
 });
@@ -1137,9 +1140,10 @@ const { showOnline, awardsHtml, showLobby, showNetMenu, showNetWait, renderNetWa
   get onlinePending() { return onlinePending; }, set onlinePending(v) { onlinePending = v; },
   get race() { return race; },
   get localId() { return localId; },
+  get raceRules() { return raceRules; },
   me, enter, resume, toMenu, showTitle: () => showTitle(), closeNetWait, skipToResults, netName, netLivery, netLengths, netLength, netSetups, netSetup,
   connectedChamp, connectedChampLength, keepConnectedChampLength, accountsOn, entryIdentity, say, netBegin, netPbBefore,
-  bindHowTo, bindRadios, chooseLength, syncSetupDesc, chooseSetup, settingsHtml, bindSettings,
+  bindHowTo, bindRadios, chooseLength, bindRules, chooseRules, syncSetupDesc, chooseSetup, settingsHtml, bindSettings,
 });
 const { accountEntryHtml, showAccount, localCareerNote } = createAccount({
   overlay, accounts,
@@ -1173,13 +1177,14 @@ const { centreTrack, showTitle, showPause } = createTitle({
   get carId() { return carId; }, set carId(v) { carId = v; },
   get preset() { return preset; },
   get raceLen() { return raceLen; },
+  get raceRules() { return raceRules; },
   get carSetupId() { return carSetupId; },
   get online() { return online; },
   get lbSetup() { return lbSetup; }, set lbSetup(v) { lbSetup = v; },
   get net() { return net; },
   enter, setRace, newRace, applyTrack, startSession, restartSession, resume, toMenu, startChampRound, showChamp, showBoards, showOnline, showAccount, showNetMenu,
   onlineLinksHtml, onlineNoticeHtml, syncRecheck, probeHealth, applyOnline, seatStore, netBegin,
-  bindHowTo, bindTips, bindRadios, chooseLength, syncSetupDesc, chooseSetup, settingsHtml, bindSettings,
+  bindHowTo, bindTips, bindRadios, chooseLength, bindRules, chooseRules, syncSetupDesc, chooseSetup, settingsHtml, bindSettings,
 });
 
 let last = performance.now(); const frameSize = { w: 0, h: 0 }; // #187: the size is read into one reused object

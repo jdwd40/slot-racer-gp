@@ -2,6 +2,7 @@ import * as T from './track';
 import { PitTraffic, PitWait } from './pit';
 import { outOfTraffic } from './traffic';
 import { raceLength, type RaceLength, type RaceLengthId } from './raceLength';
+import { isDefaultRules, rulesOr, type RaceRules } from './raceRules';
 import { carSetup, isSetupId, DEFAULT_SETUP, type CarSetup, type SetupId } from './carSetup';
 import { DebriefCollector, type DriverDebrief } from './debrief';
 import { COAST, PEN, SERVICE_READY } from './raceConst';
@@ -375,6 +376,8 @@ export interface CarSnapshot {
 /** Authoritative race state: JSON-safe (no cycles, no Infinity or NaN, no browser objects), with driver IDs for every reference. */
 export interface RaceSnapshot {
   v: 1; track: string; laps: number; practice: boolean;
+  /** #212 optional rules, only when one is off: additive (PROTOCOL_VERSION stays 2, default-rules frames are unchanged) */
+  rules?: RaceRules;
   phase: Race['phase']; t: number; raceTime: number; goT: number; lights: number; firstFlagT: number;
   /** null when unlimited */
   finishWindow: number | null; timeLimit: number | null;
@@ -411,6 +414,8 @@ export interface RaceOpts {
    * Practice never ends on a lap count, whatever the preset.
    */
   length?: RaceLengthId;
+  /** optional rules (#212, src/raceRules.ts): stop-and-go penalties and fuel, each on unless exactly `false`; fixed for the race */
+  rules?: Partial<RaceRules>;
   /** livery colour of the slot-0 human in the default solo roster */
   playerColor?: number;
   /** entries (1–4 cars, any mix of human and AI). Default: the solo human in slot 0 and three AI (practice: the solo human only) */
@@ -519,6 +524,8 @@ export class Race {
    * deadline and the AI's fuel plan read `targetLaps` from it
    */
   readonly length: RaceLength;
+  /** stop-and-go penalties and fuel on or off (#212), fixed at construction */
+  readonly rules: Readonly<RaceRules>;
   /** laps to the flag: this race's own target, never a process-wide count */
   get targetLaps(): number { return this.length.laps; }
   readonly rng: Rng;
@@ -543,6 +550,7 @@ export class Race {
     this.T = opts.track instanceof T.Track ? opts.track : opts.track ? T.trackFor(opts.track) : T.ACTIVE;
     this.length = raceLength(opts.length);
     Object.defineProperty(this, 'length', { writable: false, configurable: false });
+    this.rules = rulesOr(opts.rules);
     this.rng = opts.rng ?? (opts.seed !== undefined ? seededRng(opts.seed) : () => Math.random());
     const roster = resolveRoster(opts.roster ?? soloRoster(this.practice));
     const humans = roster.filter((e) => e.control === 'human').length;
@@ -690,6 +698,11 @@ export class Race {
       // a committed fuel stop cannot be toggled away
       this.syncRoute(c);
       this.pmsg(c, 'msg.pitDue', 'warn');
+      return;
+    }
+    if (!this.rules.fuel) {
+      this.syncRoute(c);   // fuel off (#212): no fuel stop to ask for; an owed stop-and-go is routed by itself
+      this.pmsg(c, c.sgOwed > 0 ? 'msg.pitRequired' : 'msg.pitNoFuel', c.sgOwed > 0 ? 'warn' : 'info');
       return;
     }
     if (c.sgOwed > 0) {
@@ -1101,7 +1114,7 @@ export class Race {
 
     // fuel: burn follows distance travelled in either direction, so backing up can never refill the tank
     // cars on their cool-down lap after the flag no longer burn fuel (they would otherwise run dry and get towed)
-    if (!c.finished && !this.practice) c.fuel = Math.max(0, c.fuel - Math.abs(c.v) * dt * this.fuelRate() * (0.5 + 0.7 * (revDrive ? 1 : thr)));
+    if (!c.finished && !this.practice && this.rules.fuel) c.fuel = Math.max(0, c.fuel - Math.abs(c.v) * dt * this.fuelRate() * (0.5 + 0.7 * (revDrive ? 1 : thr)));
     if (c.human && !c.lowFuelWarned && c.fuel < LOW_FUEL && !c.finished) { c.lowFuelWarned = true; this.pmsg(c, 'msg.lowFuel', 'bad'); }
     if (c.fuel > LOW_FUEL + 0.05) c.lowFuelWarned = false;
 
@@ -1608,6 +1621,7 @@ export class Race {
 
   /** One attributed offence toward the next stop-and-go. */
   offence(c: Car, other: Car, cause: OffenceCause): void {
+    if (!this.rules.stopGo) return;   // penalties off (#212): contact still moves cars and voids laps, but is never judged
     collisionOffence(this, c, other, cause);
   }
 
@@ -1696,6 +1710,7 @@ export class Race {
     const fin = (x: number): number | null => (Number.isFinite(x) ? x : null);
     return {
       v: 1, track: this.T.DEF.id, laps: this.targetLaps, practice: this.practice,
+      ...(isDefaultRules(this.rules) ? {} : { rules: { ...this.rules } }),
       phase: this.phase, t: this.t, raceTime: this.raceTime, goT: this.goT, lights: this.lights, firstFlagT: this.firstFlagT,
       finishWindow: fin(this.finishWindow), timeLimit: fin(this.timeLimit),
       cars: this.cars.map((c) => ({

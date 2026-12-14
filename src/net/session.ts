@@ -6,6 +6,7 @@ import type { AwardsView, ChampionshipTag, ClientMsg, ErrorCode, LiveryId, Mode,
 import type { ActionType, DriverId, Standing } from '../race';
 import { LENGTH_SET, isRaceLengthId, type RaceLengthId } from '../raceLength';
 import { SETUP_SET, isSetupId, type SetupId } from '../carSetup';
+import { RULE_IDS, type RuleId } from '../raceRules';
 
 export type Conn = 'offline' | 'connecting' | 'connected' | 'reconnecting';
 /**
@@ -24,7 +25,7 @@ export interface ResultView {
   track: { id: string; version?: string };
   rules?: { version: string };
   /** the room settings the race ran with; `length` (#132) is absent from a server older than presets (Standard) */
-  settings?: { length?: RaceLengthId };
+  settings?: { length?: RaceLengthId; stopGo?: boolean; fuel?: boolean };
   /** `setup` / `tuning` (#133): each car's setup as the race ran it; absent from a server older than setups (Balanced) */
   participants: { id: string; control: 'human' | 'ai'; slot: number; num: number; name: string; livery: string; setup?: SetupId; tuning?: number }[];
   classification: Standing[] | null; digest: string;
@@ -144,9 +145,18 @@ export class NetSession {
     const runs = this.client.welcome?.lengths;
     const presets = Array.isArray(runs) && runs.length > 0;
     if (withSetup.t === 'join') return presets ? { ...withSetup, lengths: LENGTH_SET } : withSetup;
-    const { length, ...rest } = withSetup.settings;
+    const { length, ...rest } = this.withToggles(withSetup.settings);
     const keep = presets && length !== undefined && isRaceLengthId(length) && runs.includes(length);
     return { ...withSetup, settings: keep ? { ...rest, length } : rest, ...(presets ? { lengths: LENGTH_SET } : {}) };
+  }
+
+  /** The race rules this server takes (#212): those its `welcome` lists `toggles` for. An older server refuses the fields. */
+  get toggles(): readonly RuleId[] { return this.client.welcome?.toggles ?? []; }
+  /** Settings without the optional rules this server does not take (it would refuse the whole message as malformed). */
+  private withToggles(s: Partial<RoomSettings>): Partial<RoomSettings> {
+    const out = { ...s };
+    for (const k of RULE_IDS) if (!this.toggles.includes(k)) delete out[k];
+    return out;
   }
 
   /** The car setups the connected server accepts (#133): none from a server older than setups (its cars are all Balanced). */
@@ -279,8 +289,8 @@ export class NetSession {
   ready(on: boolean): void { this.command({ t: 'ready', ready: on }); }
   /** A host's settings change. A length goes only to a server that runs presets (an older one refuses the field, #132). */
   settings(s: Partial<RoomSettings>): void {
-    const { length, ...rest } = s;
-    const send = length !== undefined && this.lengths.includes(length) ? s : rest;
+    const { length, ...rest } = this.withToggles(s);
+    const send = length !== undefined && this.lengths.includes(length) ? { ...rest, length } : rest;
     if (Object.keys(send).length) this.command({ t: 'settings', settings: send });
   }
   livery(l: LiveryId): void { this.command({ t: 'livery', livery: l }); }

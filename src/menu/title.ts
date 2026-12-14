@@ -6,13 +6,14 @@ import * as R from '../records';
 import { t } from '../i18n';
 import { DRIVERS, type Race } from '../race';
 import { LENGTH_IDS, raceLength, type RaceLengthId } from '../raceLength';
+import { isDefaultRules, type RaceRules } from '../raceRules';
 import { SETUP_IDS, type SetupId } from '../carSetup';
 import { afterRetry, type OnlineStatus } from '../online';
 import { loadSeat, type NetSession } from '../net/session';
 import type { PresetId } from '../graphics';
 import type { AutoQuality } from '../autoQuality';
 import type { Sfx } from '../audio';
-import { carName, colorDot, controlsHtml, howToButtonHtml, lengthRadiosHtml, lengthTag, setupRadiosHtml, setupTag, tipHtml, tipToggleHtml, titleOpen, trackSvg } from './controls';
+import { carName, colorDot, controlsHtml, howToButtonHtml, lengthRadiosHtml, lengthTag, rulesHtml, rulesTag, setupRadiosHtml, setupTag, tipHtml, tipToggleHtml, titleOpen, trackSvg } from './controls';
 import type { Mode, Screen } from './types';
 import { soundButtonHtml } from '../soundPref';
 /** pre-race lineup: the three rivals and their driving styles */
@@ -54,6 +55,7 @@ export interface TitleDeps {
   carId: string;
   readonly preset: PresetId;
   readonly raceLen: RaceLengthId;
+  readonly raceRules: Readonly<RaceRules>;
   readonly carSetupId: SetupId;
   readonly online: OnlineStatus;
   lbSetup: SetupId;
@@ -84,6 +86,8 @@ export interface TitleDeps {
   bindTips(): void;
   bindRadios(name: string, choose: (id: string) => void): void;
   chooseLength(id: string): void;
+  bindRules(name: string, choose: (r: Readonly<RaceRules>) => void): void;
+  chooseRules(r: Readonly<RaceRules>): void;
   syncSetupDesc(name: string, id: SetupId): void;
   chooseSetup(id: string): void;
   settingsHtml(): string;
@@ -93,7 +97,7 @@ export interface TitleDeps {
 /** The title and pause screens bound to the hub: called once by src/main.ts. */
 export function createTitle(hub: TitleDeps) {
   const { overlay, sfx, autoQuality, enter, setRace, newRace, applyTrack, startSession, restartSession, resume, toMenu, startChampRound, showChamp, showBoards, showOnline, showAccount, showNetMenu,
-    onlineLinksHtml, onlineNoticeHtml, syncRecheck, probeHealth, applyOnline, seatStore, netBegin, bindHowTo, bindTips, bindRadios, chooseLength, syncSetupDesc, chooseSetup, settingsHtml, bindSettings } = hub;
+    onlineLinksHtml, onlineNoticeHtml, syncRecheck, probeHealth, applyOnline, seatStore, netBegin, bindHowTo, bindTips, bindRadios, chooseLength, bindRules, chooseRules, syncSetupDesc, chooseSetup, settingsHtml, bindSettings } = hub;
 
   /** Settings is open only because the title opened it for the automatic-Low notice (#196) */
   let autoFold = false;
@@ -183,6 +187,9 @@ export function createTitle(hub: TitleDeps) {
     return `<div class="t-play${online ? '' : ' solo'}">${go('o-start', 'go-local', t('title.start'), both(t('title.startNote'), t('title.startNoteShort')))}${online}</div>`;
   }
 
+  /** The title's Race rules link (#212): it names the rules while one is off, so a changed rule is never hidden behind it. */
+  const rulesLink = (): string => (isDefaultRules(hub.raceRules) ? t('rules.label') : `${t('rules.label')} · ${rulesTag(hub.raceRules)}`);
+
   function showTitle(): void {
     // Settings opened by itself for the notice folds again once the player has been elsewhere (a race, a menu) and comes back
     if (autoFold && hub.screen !== 'title') { autoFold = false; titleOpen.delete('settings'); }
@@ -194,7 +201,7 @@ export function createTitle(hub: TitleDeps) {
     let champBtns = `<button class="cta alt" id="o-champ">${t('title.champ')}</button>`;
     // a championship in progress keeps its own length (#132), so the button says which one it is
     // (a phone on its side shows the shorter label, so Practice, Continue and New share one row beside the circuit)
-    if (hub.champ && !R.champDone(hub.champ)) champBtns = `<button class="cta alt" id="o-champ-cont"><span class="cc-long">${t('title.champContinue', { n: hub.champ.rounds.length + 1, m: nRounds })}</span><span class="cc-short">${t('title.champContinueShort', { n: hub.champ.rounds.length + 1, m: nRounds })}</span> <span class="sub">${lengthTag(hub.champ.length)} · ${setupTag(hub.champ.setup)}</span></button><button class="cta alt small" id="o-champ">${t('title.champNew')}</button>`;
+    if (hub.champ && !R.champDone(hub.champ)) champBtns = `<button class="cta alt" id="o-champ-cont"><span class="cc-long">${t('title.champContinue', { n: hub.champ.rounds.length + 1, m: nRounds })}</span><span class="cc-short">${t('title.champContinueShort', { n: hub.champ.rounds.length + 1, m: nRounds })}</span> <span class="sub">${lengthTag(hub.champ.length)} · ${setupTag(hub.champ.setup)}${isDefaultRules(hub.champ.rules) ? '' : ` · ${rulesTag(hub.champ.rules)}`}</span></button><button class="cta alt small" id="o-champ">${t('title.champNew')}</button>`;
     else if (hub.champ) champBtns = `<button class="cta alt" id="o-champ-view">${t('title.champView')}</button><button class="cta alt small" id="o-champ">${t('title.champNew')}</button>`;
     // the automatic switch to Low (#66), or a phone's first visit on Low (#196), says so in the graphics group: Settings opens by
     // itself once per device (#196: every load before), and the notice and Undo stay in Settings while the switch is in force
@@ -238,10 +245,12 @@ export function createTitle(hub: TitleDeps) {
           <button class="linkbtn" id="o-boards">${t('title.boards')}</button>
           ${onlineLinksHtml()}
           ${howToButtonHtml(false)}
+          ${tipToggleHtml('rules', rulesLink(), 1, 'linkbtn', 'o-rules')}
           ${tipToggleHtml('settings', t('title.settings'), 1, 'linkbtn', 'o-settings')}
           ${tipToggleHtml('modes', t('title.modesInfo'), 1, 'linkbtn', 'o-modes')}
         </div>
         ${onlineNoticeHtml()}
+        ${tipHtml('rules', rulesHtml('rrules', hub.raceRules, t('rules.note')))}
         ${tipHtml('settings', settingsHtml())}
         ${tipHtml('modes', `<p class="modes">${t('net.localNote')}</p>${hub.online.state === 'available' ? `<p class="modes">${t('net.onlineNote')}</p>` : ''}`)}
         ${rivalsHtml()}
@@ -273,6 +282,8 @@ export function createTitle(hub: TitleDeps) {
       overlay.querySelector('#o-goal')!.textContent = t('title.goalShort', { n: raceLength(hub.raceLen).laps });
       setRace(newRace());
     });
+    // the rules are the next race's (#212): the grid behind the menu is rebuilt with them, nothing running is changed
+    bindRules('rrules', (r) => { chooseRules(r); overlay.querySelector('#o-rules')!.textContent = rulesLink(); setRace(newRace()); });
     // the setup is the next race's (#133): the grid shown behind the menu is rebuilt with it, nothing running is changed
     bindRadios('rsetup', (id) => { chooseSetup(id); syncSetupDesc('rsetup', hub.carSetupId); setRace(newRace()); });
     const ini = overlay.querySelector<HTMLInputElement>('#o-ini')!;
@@ -282,7 +293,7 @@ export function createTitle(hub: TitleDeps) {
     overlay.querySelector('#o-practice')!.addEventListener('click', () => { sfx.init(); startSession('practice'); });
     // a new championship takes the length chosen now and keeps it for every round (#132)
     // ...and the setup chosen now for its first round (#133); it can be changed between rounds
-    overlay.querySelector('#o-champ')!.addEventListener('click', () => { sfx.init(); hub.champ = R.newChamp(hub.carId, R.currentInitials(), hub.raceLen, hub.carSetupId); startChampRound(); });
+    overlay.querySelector('#o-champ')!.addEventListener('click', () => { sfx.init(); hub.champ = R.newChamp(hub.carId, R.currentInitials(), hub.raceLen, hub.carSetupId, hub.raceRules); startChampRound(); });
     overlay.querySelector('#o-champ-cont')?.addEventListener('click', () => { sfx.init(); startChampRound(); });
     overlay.querySelector('#o-champ-view')?.addEventListener('click', () => { sfx.init(); showChamp(null); });
     overlay.querySelector('#o-boards')!.addEventListener('click', () => { sfx.init(); hub.lbSetup = hub.carSetupId; showBoards(); });

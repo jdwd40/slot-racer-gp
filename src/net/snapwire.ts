@@ -69,7 +69,7 @@ export const CAR_DYNAMIC = {
 
 /** Race-level fields (everything but `cars`). Only the clocks change every step; they keep 1 ms. */
 export const RACE_FIELDS = {
-  v: 'exact', track: 'exact', laps: 'exact', practice: 'exact',
+  v: 'exact', track: 'exact', laps: 'exact', practice: 'exact', rules: 'exact',
   phase: 'exact', t: 3, raceTime: 3, goT: 'exact', lights: 'exact', firstFlagT: 'exact',
   finishWindow: 'exact', timeLimit: 'exact', pit: 'exact', lastSeq: 'exact', final: 'exact',
 } as const satisfies Record<Exclude<keyof RaceSnapshot, 'cars'>, Precision>;
@@ -355,7 +355,7 @@ export class SnapEncoder {
       this.keyAt = atMs; if (st) this.statics = st; this.stats.keyframes++;
     } else {
       const prev = this.prev!;
-      // race-level fields are never optional: no DELETED list
+      // race-level fields are never dropped mid-race (#212 `rules`, the one optional one, is fixed for the race): no DELETED list
       frame = { base: this.prevTick, snap: { ...diff(prev.race, race, RACE_RULES, true), cars: cars.map((c, i) => diff(prev.cars[i], c, CAR_RULES)) } };
       this.stats.deltas++;
     }

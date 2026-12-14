@@ -55,6 +55,7 @@ The build output is plain HTML/JS/CSS; serve the `dist/` folder from any static 
 - `docs/responsive.md` — layouts for phones and tablets.
 - `docs/player-marker.md` — the player marker in the full-circuit view.
 - `docs/touch.md` — touch controls, the shared input layer and their evidence.
+- `docs/race-rules.md` — the optional race rules (#212): stop-and-go penalties and fuel, each on or off, locally and online.
 - `docs/reverse.md` — hold-Brake reverse: tuning, recovery limits, race-integrity rules and evidence.
 - `docs/penalties.md` — service obligations: deferral, deadlines, disqualification, results and save compatibility.
 - `docs/pit-routing.md` — automatic outside-lane routing for pit visits.

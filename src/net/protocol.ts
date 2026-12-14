@@ -4,6 +4,7 @@ import type { ActionType, Input } from '../race';
 import type { StateFrame } from './snapwire';
 import type { RaceLengthId } from '../raceLength';
 import type { SetupId } from '../carSetup';
+import type { RuleId } from '../raceRules';
 
 /**
  * Wire protocol version. Bump on any incompatible message change; a client and server must agree exactly. History: 1 first
@@ -56,6 +57,14 @@ export interface RoomSettings {
    * and result envelopes. Only an allowlisted id is accepted; there is no lap-count setting.
    */
   length?: RaceLengthId;
+  /**
+   * Optional race rules (#212, src/raceRules.ts): stop-and-go penalties and fuel, each on unless `false`. Additive both ways:
+   * sent only to a server whose `welcome` lists `toggles` (an older one refuses unknown fields); a current server always
+   * includes both in rooms and result envelopes, an older one neither (its races have both on). The host sets them in the
+   * lobby, and the server applies them to every car, AI included.
+   */
+  stopGo?: boolean;
+  fuel?: boolean;
 }
 
 export interface ChampionshipTag { id: string; round: number; }
@@ -142,7 +151,7 @@ export type ErrorCode =
  * `setups` (#133): the car-setup presets it accepts (absent: a server older than setups, every car Balanced).
  */
 export type ServerMsg =
-  | { t: 'welcome'; v: number; server: string; rules: string; now: number; lengths?: RaceLengthId[]; setups?: SetupId[] }
+  | { t: 'welcome'; v: number; server: string; rules: string; now: number; lengths?: RaceLengthId[]; setups?: SetupId[]; toggles?: RuleId[] }
   | { t: 'joined'; room: PublicRoom; you: string; token: string; ctlSeq: number; actSeq: number; resumed: boolean }
   | { t: 'room'; room: PublicRoom }
   /**
@@ -213,7 +222,7 @@ const SHAPES: Record<ClientMsgType, Record<string, 'string' | 'number' | 'boolea
 };
 
 /** the room settings a client may send (`length`, #132, is additive: older servers refuse it, so it is only sent to servers that list presets) */
-const SETTING_KEYS: readonly string[] = ['track', 'aiFill', 'length'];
+const SETTING_KEYS: readonly string[] = ['track', 'aiFill', 'length', 'stopGo', 'fuel'];
 
 const utf8Len = (s: string): number => (typeof TextEncoder !== 'undefined' ? new TextEncoder().encode(s).length : s.length * 3);
 const isObj = (v: unknown): v is Record<string, unknown> => !!v && typeof v === 'object' && !Array.isArray(v);
@@ -255,6 +264,7 @@ export function parseClientMessage(raw: unknown): Parsed {
     for (const k of Object.keys(s)) if (!SETTING_KEYS.includes(k)) return bad;
     if (s.track !== undefined && typeof s.track !== 'string') return bad;
     if (s.aiFill !== undefined && typeof s.aiFill !== 'boolean') return bad;
+    if ((s.stopGo !== undefined && typeof s.stopGo !== 'boolean') || (s.fuel !== undefined && typeof s.fuel !== 'boolean')) return bad;
     if (s.length !== undefined && (typeof s.length !== 'string' || s.length.length > 64)) return bad;
   }
   if (t === 'create') {

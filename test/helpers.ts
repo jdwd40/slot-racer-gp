@@ -47,7 +47,7 @@ export function memStorage(initial: Record<string, string> = {}): Storage {
 }
 
 /** A race already under way on the given circuit, every car AI-driven and out of its start grace. */
-export function fresh(track = 'circuit-1', opts: Pick<RaceOpts, 'practice' | 'length'> = {}): Race {
+export function fresh(track = 'circuit-1', opts: Pick<RaceOpts, 'practice' | 'length' | 'rules'> = {}): Race {
   T.setTrack(track);
   const r = new Race(opts);
   r.phase = 'racing'; r.t = 10; r.raceTime = 5;
