@@ -198,3 +198,30 @@ describe('contact that keeps its old behaviour (#216)', () => {
     expect(B.v).toBeGreaterThanOrEqual(0); expect(A.v).toBeGreaterThanOrEqual(0);
   });
 });
+
+describe('review fixes (#216)', () => {
+  it('after a stall recovery or tow left its furthest point a lap ahead, a rebound does not stop the car changing lanes', () => {
+    const { r, A, B } = arena();
+    const sw = T.SWITCHES[0], u = sw.s0 + 3 * T.L - 3;
+    place(A, u, 1, 4); place(B, u - T.CAR_LEN + 0.1, 1, 7);
+    B.hiU = B.u + 150;                      // as a stall recovery to the bay or a tow leaves it
+    stepEvents(r, 1);
+    expect(B.v).toBeLessThan(0);
+    expect(B.revMark).toBeLessThan(u + 1);  // about where it touched, not a lap on
+    B.laneReq = true;
+    place(A, u + 40, 1, 20);                // out of the way
+    stepEvents(r, 120, UP);
+    expect(B.u).toBeGreaterThan(sw.s0 + 3 * T.L + 1);
+    expect(B.change !== null || B.laneSide < 0).toBe(true);
+  });
+  it('a fresh hit on a car that is itself rebounding this step is judged whichever order the pairs are taken in', () => {
+    for (const order of [[1, 2, 3], [3, 2, 1]]) {
+      const r = fresh('circuit-1'); park(r);
+      const [A, B, C] = order.map((i) => r.cars[i]);
+      place(A, STRAIGHT, 1, 4); place(B, STRAIGHT - T.CAR_LEN + 0.1, 1, 12); place(C, B.u - T.CAR_LEN + 0.1, 1, 20);
+      const ev = stepEvents(r, 1);
+      // C ran into B: judged even when B's own rebound off A came first in the pass
+      expect(ev.some((e) => e.type === 'offence' && e.car === C)).toBe(true);
+    }
+  });
+});

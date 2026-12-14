@@ -1,6 +1,6 @@
 # Rear-end rebound and impact de-slot (#216)
 
-When a car runs into the back of another on the racing lanes, the **striking car bounces backwards**, by more the harder it closed, and a hard enough hit **de-slots** it. The model is in `src/rebound.ts` (`REBOUND`, `reboundSpeed`, `deslotRel`, `rearImpact`), called from `Race.collide()` after the contact has been resolved and judged. It is part of the shared race core, so offline races and the room server run the same thing, and it applies whatever the race rules are, including with stop-and-go penalties off ([race-rules.md](race-rules.md)).
+When a car runs into the back of another on the racing lanes, the **striking car bounces backwards**, by more the harder it closed, and a hard enough hit **de-slots** it. The model is in `src/rebound.ts` (`REBOUND`, `reboundSpeed`, `deslotRel`, `rearImpact`), applied by `Race.collide()` once every contact of the step has been resolved and judged, so a car already rebounding never counts as backing into another contact of the same step, whatever order the pairs are taken in. It is part of the shared race core, so offline races and the room server run the same thing, and it applies whatever the race rules are, including with stop-and-go penalties off ([race-rules.md](race-rules.md)).
 
 ## The impact
 
@@ -18,7 +18,7 @@ The struck car is pushed on forwards as it always was. Coasting, a 2 m/s tap rol
 
 ## What a rebound never does
 
-- **Award progress.** The rebound is only a backward speed: the car then rolls back through the usual step (`slotStep`, `reverseTravel`). `rearImpact` sets the car's `revMark` to the furthest point it has reached, so when it drives on, nothing short of that is decided again: no second lap (laps count from the furthest crossing anyway), sector checkpoint, lane switch or optional-fuel deferral. Pit entry is a physical forward crossing, which rolling backwards never is.
+- **Award progress.** The rebound is only a backward speed: the car then rolls back through the usual step (`slotStep`, `reverseTravel`). `rearImpact` sets the car's `revMark` to where it touched (at most a car length ahead of where the contact left it, never a stale furthest point after a stall recovery or tow), so when it drives on, nothing short of that is decided again: no second lap (laps count from the furthest crossing anyway), sector checkpoint, lane switch or optional-fuel deferral. Pit entry is a physical forward crossing, which rolling backwards never is.
 - **Pass through a car behind.** A car rolling back into the car behind is a car backing into it (`Race.collide`, `backing`): it stops against that car, takes the whole overlap correction, neither car is sent backwards, and the contact is never judged, so the car behind is not blamed.
 - **Void a lap by itself.** Reversing (reverse gear) still voids the lap; rolling back from a rebound does not (`reverseTravel` voids it only with `revOn`). The contact that caused it is judged as before, so a counted contact still voids both laps, and a contact under grace (#76) still does not.
 

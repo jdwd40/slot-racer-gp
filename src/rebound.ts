@@ -1,6 +1,7 @@
 // Rear-end rebound (#216): the striking car of a fresh rear-end contact on the racing lanes bounces backwards, by more the
-// harder it closed, and a hard enough hit de-slots it. Called from Race.collide() after the contact has been resolved (and
-// judged), so penalties, voided laps and the struck car's push are unchanged. It applies with stop-and-go penalties off too.
+// harder it closed, and a hard enough hit de-slots it. Race.collide() applies it once every contact of the step has been
+// resolved (and judged), so penalties, voided laps and the struck car's push are unchanged, and a car rebounding never
+// counts as backing into another contact of the same step, whatever order the pairs are taken in. It applies with stop-and-go penalties off too.
 //
 // The kickback is only a backward speed: the car then rolls back through the usual step (slotStep / reverseTravel), which
 // marks how far it had got (revMark), so driving forward again never re-awards a lap, sector checkpoint, switch or pit
@@ -34,7 +35,7 @@ export function rearImpact(r: Race, rear: Car, front: Car, rel: number): void {
   if (r.squeezeQ.includes(rear) || r.squeezeQ.includes(front)) return;
   if (rel >= deslotRel(rear)) { r.deslot(rear); return; }
   rear.v = -reboundSpeed(rel);
-  // the contact's overlap correction may already have put it back behind a point it reached: nothing short of the furthest
-  // point it has reached is decided again when it drives on
-  rear.revMark = Math.max(rear.revMark ?? -Infinity, rear.hiU);
+  // the contact's overlap correction (under a car length) may already have put it back behind a point it reached this step:
+  // nothing short of that is decided again when it drives on. Not hiU: a stall recovery or tow leaves that up to a lap ahead
+  rear.revMark = Math.max(rear.revMark ?? -Infinity, Math.min(rear.hiU, rear.u + r.T.CAR_LEN));
 }
