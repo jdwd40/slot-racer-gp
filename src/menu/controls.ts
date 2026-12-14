@@ -6,6 +6,7 @@ import * as T from '../track';
 import * as R from '../records';
 import { t } from '../i18n';
 import { LENGTH_IDS, lengthOr, raceLength, type RaceLengthId } from '../raceLength';
+import { RULE_IDS, rulesOr, type RaceRules, type RuleId } from '../raceRules';
 import { SETUP_IDS, setupOr, type SetupId } from '../carSetup';
 import { PRESETS, type PresetId } from '../graphics';
 import { TOUCH_MODES, type TouchMode } from '../input';
@@ -128,6 +129,18 @@ export function lengthRadiosHtml(name: string, current: RaceLengthId, ids: reado
   if (fold) return `<div class="gfx rlen"><div class="lbl2 has-info"><span id="o-${name}">${t('len.label')}</span>${note ? tipToggleHtml(name, t('info.len')) : ''}</div><div class="tabs" role="radiogroup" aria-labelledby="o-${name}">${btns}</div>${note ? tipHtml(name, `<p class="len-note">${note}</p>`) : ''}</div>`;
   return `<div class="gfx rlen"><div class="lbl2" id="o-${name}">${t('len.label')}</div><div class="tabs" role="radiogroup" aria-labelledby="o-${name}">${btns}</div>${note ? `<small class="len-note">${note}</small>` : ''}</div>`;
 }
+/** The race rules in one line ("Stop-and-go On · Fuel Off"), for the lobby and the championship button (#212). */
+export const rulesTag = (r: Readonly<RaceRules>): string => t('rules.tag', { sg: t(r.stopGo ? 'rules.on' : 'rules.off'), fuel: t(r.fuel ? 'rules.on' : 'rules.off') });
+/**
+ * The race-rules switches (#212): Stop-and-go and Fuel, each a button that turns its rule on or off (bindRules wires them).
+ * Laid out like the length selector, so the title folds the note behind the "i" beside the label. `name` is the data attribute.
+ */
+export function rulesHtml(name: string, r: Readonly<RaceRules>, note = '', fold = false): string {
+  const btns = RULE_IDS.map((id) => `<button class="tab len rule ${r[id] ? 'sel' : ''}" role="switch" aria-checked="${r[id]}" data-${name}="${id}"><b>${t(`rules.${id}`)}</b> <span class="sub">${t(r[id] ? 'rules.on' : 'rules.off')}</span></button>`).join('');
+  const head = `<div class="lbl2${fold && note ? ' has-info' : ''}"><span id="o-${name}">${t('rules.label')}</span>${fold && note ? tipToggleHtml(name, t('info.rules')) : ''}</div>`;
+  const tail = !note ? '' : fold ? tipHtml(name, `<p class="len-note">${note}</p>`) : `<small class="len-note">${note}</small>`;
+  return `<div class="gfx rlen rrules" data-for="${name}">${head}<div class="tabs" role="group" aria-labelledby="o-${name}">${btns}</div>${tail}</div>`;
+}
 /** A car setup's name ("Speed") and its tag ("Speed setup"), from the one preset table (#133). */
 export const setupName = (id: SetupId): string => t(`setup.${id}`);
 export const setupTag = (id: SetupId): string => t('setup.tag', { name: setupName(id) });
@@ -160,6 +173,7 @@ export interface ControlsDeps {
   readonly preset: PresetId;
   readonly touchMode: TouchMode;
   raceLen: RaceLengthId;
+  raceRules: Readonly<RaceRules>;
   carSetupId: SetupId;
   setPreset(id: PresetId): void;
   setTouchMode(m: TouchMode): void;
@@ -214,6 +228,31 @@ export function createControls(hub: ControlsDeps) {
     R.saveLength(hub.raceLen);
   }
 
+  /**
+   * Wire the race-rules switches named `name` (#212): a tap (or Space / Enter) turns that rule on or off, and `choose` gets the
+   * whole set as the buttons now show it.
+   */
+  function bindRules(name: string, choose: (r: Readonly<RaceRules>) => void): void {
+    const btns = [...overlay.querySelectorAll<HTMLButtonElement>(`[data-${name}]`)];
+    btns.forEach((b) => {
+      b.addEventListener('keydown', (e) => { if (e.code === 'Space' || e.code === 'Enter') e.stopPropagation(); });
+      b.addEventListener('click', () => {
+        const on = b.getAttribute('aria-checked') !== 'true';
+        b.setAttribute('aria-checked', String(on));
+        b.classList.toggle('sel', on);
+        b.querySelector('.sub')!.textContent = t(on ? 'rules.on' : 'rules.off');
+        const next: Partial<Record<RuleId, boolean>> = {};
+        for (const x of btns) next[x.dataset[name] as RuleId] = x.getAttribute('aria-checked') === 'true';
+        choose(rulesOr(next));
+      });
+    });
+  }
+  /** Remember race rules picked anywhere (title, online menu, a room the driver hosts) for the next setup (#212). */
+  function chooseRules(r: Readonly<RaceRules>): void {
+    hub.raceRules = rulesOr(r);
+    R.saveRules(hub.raceRules);
+  }
+
   /** Show the chosen setup's strength and cost under its selector. */
   function syncSetupDesc(name: string, id: SetupId): void {
     const el = overlay.querySelector(`#o-${name}-desc`);
@@ -255,5 +294,5 @@ export function createControls(hub: ControlsDeps) {
     });
   }
 
-  return { bindHowTo, bindTips, bindRadios, chooseLength, syncSetupDesc, chooseSetup, autoNoteHtml, settingsHtml, syncPresetRadios, bindSettings };
+  return { bindHowTo, bindTips, bindRadios, chooseLength, bindRules, chooseRules, syncSetupDesc, chooseSetup, autoNoteHtml, settingsHtml, syncPresetRadios, bindSettings };
 }

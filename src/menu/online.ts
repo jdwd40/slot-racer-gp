@@ -8,6 +8,7 @@ import * as R from '../records';
 import { t } from '../i18n';
 import type { Car, DriverId, Race } from '../race';
 import { lengthOr, type RaceLengthId } from '../raceLength';
+import { rulesOr, type RaceRules } from '../raceRules';
 import { setupOr, type SetupId } from '../carSetup';
 import { comparePb, readDebrief } from '../debrief';
 import { debriefHtml, debriefOpen } from '../debriefView';
@@ -18,7 +19,7 @@ import type { NetSession, ResultView } from '../net/session';
 import type { AccountClient } from '../net/account';
 import type { NetWaitGuard, NetWaitView } from '../net/netwait';
 import { LIVERIES as NET_LIVERIES, LIMITS, cleanName, type AwardsView, type ChampionshipTag, type LiveryId, type PublicRoom } from '../net/protocol';
-import { colorDot, controlsHtml, lengthRadiosHtml, lengthTag, setupChip, setupRadiosHtml, setupTag } from './controls';
+import { colorDot, controlsHtml, lengthRadiosHtml, lengthTag, rulesHtml, rulesTag, setupChip, setupRadiosHtml, setupTag } from './controls';
 import type { Screen } from './types';
 import { soundButtonHtml } from '../soundPref';
 
@@ -48,6 +49,7 @@ export interface OnlineDeps {
   onlinePending: boolean;
   readonly race: Race;
   readonly localId: DriverId;
+  readonly raceRules: Readonly<RaceRules>;
   me(): Car;
   enter(s: Screen): void;
   resume(): void;
@@ -73,6 +75,8 @@ export interface OnlineDeps {
   bindHowTo(): void;
   bindRadios(name: string, choose: (id: string) => void): void;
   chooseLength(id: string): void;
+  bindRules(name: string, choose: (r: Readonly<RaceRules>) => void): void;
+  chooseRules(r: Readonly<RaceRules>): void;
   syncSetupDesc(name: string, id: SetupId): void;
   chooseSetup(id: string): void;
   settingsHtml(): string;
@@ -82,7 +86,7 @@ export interface OnlineDeps {
 /** The online screens bound to the hub: called once by src/main.ts. */
 export function createOnline(hub: OnlineDeps) {
   const { overlay, accounts, spec, netGuard, NAME_KEY, NLIV_KEY, me, enter, resume, toMenu, showTitle, closeNetWait, skipToResults, netName, netLivery, netLengths, netLength, netSetups, netSetup,
-    connectedChamp, connectedChampLength, keepConnectedChampLength, accountsOn, entryIdentity, say, netBegin, netPbBefore, bindHowTo, bindRadios, chooseLength, syncSetupDesc, chooseSetup, settingsHtml, bindSettings } = hub;
+    connectedChamp, connectedChampLength, keepConnectedChampLength, accountsOn, entryIdentity, say, netBegin, netPbBefore, bindHowTo, bindRadios, chooseLength, bindRules, chooseRules, syncSetupDesc, chooseSetup, settingsHtml, bindSettings } = hub;
   /** The online menu: create a multiplayer room, join one by code, or start a connected solo race with AI. */
   function showOnline(): void {
     if (hub.online.state !== 'available') { showTitle(); return; }
@@ -100,6 +104,7 @@ export function createOnline(hub: OnlineDeps) {
       </div>
       <p><small>${t('net.trackNote', { track: t(`track.${T.DEF.id}.name`) })}</small></p>
       ${netLengths().length > 1 ? lengthRadiosHtml('nrlen', netLength(), netLengths(), t('net.lengthNote', { len: lengthTag(netLength()) })) : `<p class="len-old"><small>${t('net.lengthOld')}</small></p>`}
+      ${rulesHtml('nrrules', hub.raceRules, t('rules.hostNote'))}
       ${netSetups().length > 1 ? setupRadiosHtml('nrsetup', netSetup(), netSetups()) : `<p class="setup-old"><small>${t('setup.oldServer')}</small></p>`}
       <div class="modes-grid">
         <div class="mode-box"><b>${t('net.modeMulti')}</b><small>${t('net.multiDesc')}</small>
@@ -156,6 +161,9 @@ export function createOnline(hub: OnlineDeps) {
     };
     // the setup goes only to a server that runs setups (NetSession drops it otherwise): every car there is Balanced (#133)
     bindRadios('nrsetup', (id) => { chooseSetup(id); syncSetupDesc('nrsetup', netSetup()); });
+    // the rules (#212) go only to a server that takes them (NetSession drops them otherwise): such a room has both on
+    bindRules('nrrules', chooseRules);
+    const rules = (): { stopGo: boolean; fuel: boolean } => ({ stopGo: hub.raceRules.stopGo, fuel: hub.raceRules.fuel });
     // the length goes only to a server that runs presets (NetSession drops it otherwise): such a room is Standard
     bindRadios('nrlen', (id) => {
       chooseLength(id);
@@ -164,16 +172,16 @@ export function createOnline(hub: OnlineDeps) {
       const cl = overlay.querySelector('#n-champ-len');
       if (cl && !connectedChampLength()) cl.textContent = `${lengthTag(netLength())} · ${t('len.champNote')}`;
     });
-    overlay.querySelector('#n-create')!.addEventListener('click', () => { const w = who(); if (w) void netBegin((s) => s.create(w.n, 'multiplayer', { track: T.DEF.id, aiFill: overlay.querySelector<HTMLInputElement>('#n-ai')!.checked, length: netLength() }, netLivery(), w.expect, undefined, netSetup())); });
+    overlay.querySelector('#n-create')!.addEventListener('click', () => { const w = who(); if (w) void netBegin((s) => s.create(w.n, 'multiplayer', { track: T.DEF.id, aiFill: overlay.querySelector<HTMLInputElement>('#n-ai')!.checked, length: netLength(), ...rules() }, netLivery(), w.expect, undefined, netSetup())); });
     overlay.querySelector('#n-join')!.addEventListener('click', join);
-    overlay.querySelector('#n-solo')!.addEventListener('click', () => { const w = who(); if (w) void netBegin((s) => s.create(w.n, 'solo', { track: T.DEF.id, length: netLength() }, netLivery(), w.expect, undefined, netSetup())); });
+    overlay.querySelector('#n-solo')!.addEventListener('click', () => { const w = who(); if (w) void netBegin((s) => s.create(w.n, 'solo', { track: T.DEF.id, length: netLength(), ...rules() }, netLivery(), w.expect, undefined, netSetup())); });
     overlay.querySelector('#n-champ')?.addEventListener('click', () => {
       const w = who(); if (!w) return;
       const c = connectedChamp();
       // the championship's length is chosen when its first round is started, and every later round keeps it (#132)
       const length = connectedChampLength() ?? keepConnectedChampLength(c, netLength());
       // each round's setup is the one chosen for it here (#133): a new choice is allowed between rounds, never during one
-      void netBegin((s) => s.create(w.n, 'championship', { track: R.CHAMP_TRACKS[c.round - 1], length }, netLivery(), w.expect, c, netSetup()));
+      void netBegin((s) => s.create(w.n, 'championship', { track: R.CHAMP_TRACKS[c.round - 1], length, ...rules() }, netLivery(), w.expect, c, netSetup()));
     });
     overlay.querySelector('#n-back')!.addEventListener('click', () => { hub.netNotice = ''; showTitle(); });
   }
@@ -233,6 +241,12 @@ export function createOnline(hub: OnlineDeps) {
     const lenRow = host && r.settings.length !== undefined && r.mode !== 'championship' && r.mode !== 'practice' && hub.net.lengths.length > 1
       ? lengthRadiosHtml('nlen', len, hub.net.lengths)
       : `<div class="lbl2">${t('len.label')}</div><div class="lobby-track lobby-len" id="l-len">${lengthTag(len)}</div>`;
+    // the race rules (#212): every driver sees them before Ready/Start; only the host changes them. A room from a server older
+    // than the rules carries neither (both on there), and practice has no penalties or fuel to turn off
+    const rr = rulesOr(r.settings);
+    const rulesRow = r.settings.stopGo === undefined || r.mode === 'practice' ? ''
+      : host ? rulesHtml('nrules', rr, t('rules.hostNote'))
+        : `<div class="lbl2">${t('rules.label')}</div><div class="lobby-track lobby-rules" id="l-rules">${rulesTag(rr)}</div>`;
     const aiRow = r.mode === 'multiplayer' ? (host ? `<label class="chk"><input type="checkbox" id="l-ai" ${r.settings.aiFill ? 'checked' : ''}> ${t('net.aiFill')}</label>` : `<small>${t(r.settings.aiFill ? 'net.aiOn' : 'net.aiOff')}</small>`) : '';
     const aiRows = r.ai.map((a) => `<tr class="ai" data-setup="${setupOr(a.setup)}"><td class="mono">#${a.num}</td><td>${colorDot(a.color)}<span class="nm">${esc(a.name)}</span> ${setupChip(a.setup)}</td><td><span class="chip dim">${t('net.aiSlot')}</span></td></tr>`).join('');
     // this driver's own setup (#133): only on a server that runs setups (its rooms list `setups`), only in the lobby. A room
@@ -252,6 +266,7 @@ export function createOnline(hub: OnlineDeps) {
       <div class="lbl2">${t('title.track')}</div>
       ${trackTabs}
       ${lenRow}
+      ${rulesRow}
       ${aiRow}
       <div class="tscroll"><table><thead><tr><th>${t('net.num')}</th><th>${t('res.driver')}</th><th>${t('net.state')}</th></tr></thead><tbody>${r.participants.map((p) => seatRow(p, r.hostId)).join('')}${aiRows}</tbody></table></div>
       ${r.mode === 'multiplayer' ? `<p><small>${t('net.seats', { n: Math.max(0, free), m: r.maxHumans })}</small></p>` : ''}
@@ -273,6 +288,7 @@ export function createOnline(hub: OnlineDeps) {
     overlay.querySelector('#l-share')?.addEventListener('click', () => { void navigator.share({ title: t('title.name'), text: shareText(), url: `${location.origin}${location.pathname}#room=${r.code}` }).catch(() => undefined); });
     overlay.querySelectorAll<HTMLElement>('[data-ntrack]').forEach((b) => b.addEventListener('click', () => hub.net?.settings({ track: b.dataset.ntrack! })));
     bindRadios('nlen', (id) => { chooseLength(id); hub.net?.settings({ length: lengthOr(id) }); });
+    bindRules('nrules', (x) => { chooseRules(x); hub.net?.settings({ stopGo: x.stopGo, fuel: x.fuel }); });
     overlay.querySelector<HTMLInputElement>('#l-ai')?.addEventListener('change', (e) => hub.net?.settings({ aiFill: (e.target as HTMLInputElement).checked }));
     bindRadios('nsetup', (id) => { chooseSetup(id); syncSetupDesc('nsetup', setupOr(id)); hub.net?.setup(setupOr(id)); });
     overlay.querySelectorAll<HTMLElement>('[data-mylivery]').forEach((b) => b.addEventListener('click', () => { try { localStorage.setItem(NLIV_KEY, b.dataset.mylivery!); } catch { /* ignore */ } hub.net?.livery(b.dataset.mylivery as LiveryId); }));

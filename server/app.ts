@@ -6,6 +6,7 @@ import session from 'express-session';
 import { WebSocketServer, type WebSocket } from 'ws';
 import type { Pool } from 'pg';
 import { LENGTH_IDS } from '../src/raceLength';
+import { RULE_IDS } from '../src/raceRules';
 import { SETUP_IDS } from '../src/carSetup';
 import { LIMITS, PROTOCOL_NAME, PROTOCOL_VERSION, RULES_VERSION, checkDisplayName, parseClientMessage, type ClientMsg, type ServerMsg } from '../src/net/protocol';
 import { Accounts, Busy, checkPassword, checkUsername } from './accounts';
@@ -570,8 +571,8 @@ export function createApp({ cfg, log, manager, pool = null, sessionCheckMs = SES
         }
         hello = true; clearTimeout(helloTimer);
         // `lengths` (#132) and `setups` (#133) are additive: they tell a current page it may send race-length and car-setup
-        // presets; an older page ignores them
-        send({ t: 'welcome', v: PROTOCOL_VERSION, server: cfg.version, rules: RULES_VERSION, now: manager.now(), lengths: [...LENGTH_IDS], setups: [...SETUP_IDS] });
+        // presets; an older page ignores them. `toggles` (#212) likewise: the optional race rules it may send in room settings
+        send({ t: 'welcome', v: PROTOCOL_VERSION, server: cfg.version, rules: RULES_VERSION, now: manager.now(), lengths: [...LENGTH_IDS], setups: [...SETUP_IDS], toggles: [...RULE_IDS] });
         return;
       }
       if (m.t === 'hello') { send({ t: 'nack', ref: 'hello', code: 'bad_state' }); return; }

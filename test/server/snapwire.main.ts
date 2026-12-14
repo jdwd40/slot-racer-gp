@@ -13,7 +13,9 @@
 // - A keyframe goes out at least every KEYFRAME_MS, so a client that lost a delta recovers within a second.
 // The decoder rebuilds the full RaceSnapshot (rounded as declared), so mirror.ts and every consumer see the same shape as
 // before. Plain data only: the browser bundle, the server and headless tools all import this. docs/online-server.md.
-import type { CarSnapshot, RaceSnapshot } from '../../src/race';
+import type { CarSnapshot, RaceSnapshot as CurrentRaceSnapshot } from '../../src/race';
+// type-only pin (#212): the snapshot as it was at a680f7f, without the later optional race-level `rules`. No code changed.
+type RaceSnapshot = Omit<CurrentRaceSnapshot, 'rules'>;
 
 /**
  * How a field travels. 'exact': as the snapshot has it (strings, enums, booleans, integers, and floats that change only now

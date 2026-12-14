@@ -12,6 +12,7 @@ import {
 } from '../src/net/protocol';
 import { SnapEncoder } from '../src/net/snapwire';
 import { CHAMP_TRACKS } from '../src/records';
+import { DEFAULT_RULES } from '../src/raceRules';
 import { DEFAULT_LENGTH, LENGTH_SET, isRaceLengthId, knowsLength, raceLength, type RaceLengthId } from '../src/raceLength';
 import { DEFAULT_SETUP, SETUP_IDS, SETUP_SET, carSetup, isSetupId, knowsSetup, type SetupId } from '../src/carSetup';
 import { DEBRIEF_VERSION, type DriverDebrief } from '../src/debrief';
@@ -158,7 +159,7 @@ export class Room {
     this.rules = MODE_RULES[mode];
     this.championship = mode === 'championship' ? championship : null;
     this.createdAt = now; this.lastActivity = now; this.clock = now;
-    this.settings = { track: TRACK_IDS[0], aiFill: this.rules.aiFill === 'always', length: DEFAULT_LENGTH };
+    this.settings = { track: TRACK_IDS[0], aiFill: this.rules.aiFill === 'always', length: DEFAULT_LENGTH, ...DEFAULT_RULES };
     const next = this.nextSettings(settings, true);
     if (typeof next === 'string') throw new Error(next);
     this.settings = next;
@@ -177,6 +178,8 @@ export class Room {
     if (s.aiFill !== undefined && this.rules.aiFill !== 'setting' && s.aiFill !== (this.rules.aiFill === 'always')) return `aiFill is fixed for ${this.mode}`;
     if (s.length !== undefined && !isRaceLengthId(s.length)) return 'unknown race length';
     const length: RaceLengthId = s.length ?? this.settings.length ?? DEFAULT_LENGTH;
+    // #212 the optional rules: each kept until the host changes it, and the same for every car of the next race
+    const stopGo = s.stopGo ?? this.settings.stopGo ?? true, fuel = s.fuel ?? this.settings.fuel ?? true;
     // practice never ends on a lap count, so it has no length to choose: it stays the Standard default
     if (this.rules.practice && length !== DEFAULT_LENGTH) return 'practice has no race length';
     if (this.mode === 'championship') {
@@ -186,9 +189,9 @@ export class Room {
       const want = CHAMP_TRACKS[c.round - 1];
       if (s.track !== undefined && s.track !== want) return `round ${c.round} runs on ${want}`;
       if (!creating && length !== this.settings.length) return 'a championship round keeps the length it was created with';
-      return { track: want, aiFill: true, length };
+      return { track: want, aiFill: true, length, stopGo, fuel };
     }
-    return { track: s.track ?? this.settings.track, aiFill: s.aiFill ?? this.settings.aiFill, length };
+    return { track: s.track ?? this.settings.track, aiFill: s.aiFill ?? this.settings.aiFill, length, stopGo, fuel };
   }
 
   /** The race length this room's next race will have (always set on a current server; Standard if somehow absent). */
@@ -434,7 +437,7 @@ export class Room {
     this.race = new Race({
       track: trackById(this.settings.track),
       roster: this.roster.map(({ id, control, slot, name, color, setup }) => ({ id, control, slot, name, color, setup })),
-      seed, practice: this.rules.practice, runOn: 'live', length: len.id,
+      seed, practice: this.rules.practice, runOn: 'live', length: len.id, rules: { stopGo: this.settings.stopGo, fuel: this.settings.fuel },
       finishWindow: humans > 1 ? len.finishWindowS : len.soloFinishWindowS, timeLimit: len.timeLimitS,
     });
     this.raceId = randomUUID();
@@ -444,7 +447,7 @@ export class Room {
     this.state = 'race';
     this.baseWall = now; this.stepsDone = 0; this.lagSteps = 0; this.startedAt = now; this.greenAt = null;
     this.laps = []; this.evBuf = []; this.result = null; this.snapSlot = 0; this.snapTick = -1; this.pace = 'live';
-    this.log.info('race.start', { room: this.id, race: this.raceId, track: this.settings.track, length: len.id, mode: this.mode, humans, ai: this.roster.length - humans });
+    this.log.info('race.start', { room: this.id, race: this.raceId, track: this.settings.track, length: len.id, stopGo: this.settings.stopGo, fuel: this.settings.fuel, mode: this.mode, humans, ai: this.roster.length - humans });
     this.touch(now);
     this.broadcastRoom();
     this.broadcastState(now);

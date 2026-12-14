@@ -20,7 +20,8 @@ export function mirrorRace(snap: RaceSnapshot): Race {
   // each car's setup (#133) is the server's: a snapshot from a server older than setups names none, and its cars are Balanced
   const roster = snap.cars.map((c) => ({ id: c.id, control: c.control, slot: c.slot, name: c.name, color: c.color, setup: setupOr(c.setup) }));
   const length = lengthForLaps(snap.laps)?.id ?? DEFAULT_LENGTH;
-  const r = new Race({ roster, track: trackFor(snap.track), practice: snap.practice, runOn: 'live', length });
+  // #212 the race's optional rules: absent when both are on (and from an older server), so the HUD hides fuel only when it is off
+  const r = new Race({ roster, track: trackFor(snap.track), practice: snap.practice, runOn: 'live', length, rules: snap.rules });
   applySnapshot(r, snap);
   return r;
 }

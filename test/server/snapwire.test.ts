@@ -70,7 +70,8 @@ describe('snapshot wire format v2 (#67)', () => {
     const seen = new Set(frames.flatMap((f) => f.snap.cars.flatMap((c) => Object.keys(c))));
     expect([...seen].filter((k) => !listed.has(k))).toEqual([]);
     expect(CAR_STATIC.every((k) => k in frames[0].snap.cars[0])).toBe(true);
-    expect(Object.keys(frames[0].snap).filter((k) => k !== 'cars').sort()).toEqual(Object.keys(RACE_FIELDS).sort());
+    // #212 `rules` is optional: a race with both rules on (this one) leaves it out, so its frames are what they always were
+    expect(Object.keys(frames[0].snap).filter((k) => k !== 'cars').sort()).toEqual(Object.keys(RACE_FIELDS).filter((k) => k !== 'rules').sort());
     expect(CAR_STATIC.some((k) => k in CAR_DYNAMIC)).toBe(false);
   });
 
@@ -494,8 +495,10 @@ describe('the room server streams v2 states', () => {
       const norm = (e: object) => ids.reduce((s, id, k) => s.split(id).join(`H${k}`), JSON.stringify({ ...e, digest: '', raceId: '', roomId: '', rules: { version: env.rules.version } }));
       // #132: the envelope's settings now always name the race length. Without that one key (a Standard race's `length:
       // 'standard'`) the envelope is byte for byte the one before presets, so the race itself is unchanged
-      const { length, ...before } = env.settings;
+      // #212: and both optional rules, on here (stopGo, fuel): without them too, it is again the envelope before presets
+      const { length, stopGo, fuel, ...before } = env.settings;
       expect(length).toBe('standard');
+      expect([stopGo, fuel]).toEqual([true, true]);
       // #133: every participant now names its car setup and tuning (here all Balanced at tuning 0, the AI field too). Without
       // those two keys as well, the envelope is again byte for byte the one before presets: the race itself is unchanged
       expect(env.participants.map((p) => [p.setup, p.tuning])).toEqual(env.participants.map(() => ['balanced', 0]));
@@ -516,8 +519,8 @@ describe('the room server streams v2 states', () => {
     expect(b).toEqual(a);
     const { env: envA, ...pinA } = a;
     expect(pinA).toEqual({
-      digest: 'b2cff6c283cab3c167dd81193b3823e9a277570ec18ee8a754a4fb6a0e269885', outcome: 'completed', ticks: 16192,
-      withoutDebrief: '183fa58b263acfef2d786285b1b5d0c02e093c34fa7e272e053f457ea672a63c',
+      digest: '9010a2dfed82bca2c15562415b5c9587758abd2c74c472aa64eec46cf6990273', outcome: 'completed', ticks: 16192,
+      withoutDebrief: '9ee440d4f2894e532d0cb590e345e887c32e496ecced98d42c718b6f7d533428',
       withoutLength: 'e409cf89b5663a2a62564bbe93dc268311590a37d2c866c6588a1af34b2aba9e',
     });
     // #135: the same race at wall-clock pace (both finishers connected): only the finish wall time moves, and later
@@ -527,7 +530,7 @@ describe('the room server streams v2 states', () => {
     expect(restL).toEqual(restA);
     expect(Date.parse(atL)).toBeGreaterThan(Date.parse(atA));
     expect(pinL.ticks).toBe(16192);
-    expect(pinL.digest).toBe('97b35e964c3c2dc546aba3bb1322ca76e24af2a93fe0254e534529b70bebc161');
+    expect(pinL.digest).toBe('4f9ede34f158d1c03b2604574c0e2cb544749a1c0147dfcb79fe422f31f5b979');
   });
 });
 

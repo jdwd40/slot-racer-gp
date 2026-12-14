@@ -3,6 +3,7 @@
 // `srgp.` prefix and degrades silently when storage is unavailable.
 import * as T from './track';
 import { DEFAULT_LENGTH, isRaceLengthId, lengthOr, type RaceLengthId } from './raceLength';
+import { DEFAULT_RULES, rulesOr, type RaceRules } from './raceRules';
 import { DEFAULT_SETUP, currentTag, isSetupId, recordTag, sameTag, setupOr, type SetupId, type SetupTag } from './carSetup';
 
 export const ANON = 'Annon';
@@ -145,16 +146,18 @@ export interface Championship {
    * (never during one); saves from before setups have none and load as Balanced.
    */
   setup: SetupId;
+  /** #212: the race rules every round runs, chosen when it starts; saves from before have none and load with both on */
+  rules: RaceRules;
 }
 const CHAMP_KEY = 'srgp.champ';
 
 export function loadChamp(): Championship | null {
   const c = get<Championship | null>(CHAMP_KEY, null);
   if (!c || c.v !== 1 || !Array.isArray(c.rounds)) return null;
-  return { ...c, length: lengthOr(c.length), setup: setupOr(c.setup) };
+  return { ...c, length: lengthOr(c.length), setup: setupOr(c.setup), rules: { ...rulesOr(c.rules) } };
 }
-export function newChamp(car: string, initials: string, length: RaceLengthId = DEFAULT_LENGTH, setup: SetupId = DEFAULT_SETUP): Championship {
-  const c: Championship = { v: 1, car, initials, rounds: [], startedAt: Date.now(), length: isRaceLengthId(length) ? length : DEFAULT_LENGTH, setup: isSetupId(setup) ? setup : DEFAULT_SETUP };
+export function newChamp(car: string, initials: string, length: RaceLengthId = DEFAULT_LENGTH, setup: SetupId = DEFAULT_SETUP, rules: RaceRules = DEFAULT_RULES): Championship {
+  const c: Championship = { v: 1, car, initials, rounds: [], startedAt: Date.now(), length: isRaceLengthId(length) ? length : DEFAULT_LENGTH, setup: isSetupId(setup) ? setup : DEFAULT_SETUP, rules: { ...rulesOr(rules) } };
   set(CHAMP_KEY, c);
   return c;
 }
@@ -205,6 +208,12 @@ const LENGTH_KEY = 'srgp.raceLength';
 /** The race length last chosen on this device (local and online setup share it); Standard when none or unreadable. */
 export function savedLength(): RaceLengthId { return lengthOr(get<unknown>(LENGTH_KEY, DEFAULT_LENGTH)); }
 export function saveLength(id: RaceLengthId): void { if (isRaceLengthId(id)) set(LENGTH_KEY, id); }
+
+// ---------------------------------------------------------------- race rules (#212)
+const RULES_KEY = 'srgp.rules';
+/** The race rules last chosen on this device (local and online setup share them); both on when none or unreadable. */
+export function savedRules(): Readonly<RaceRules> { return rulesOr(get<unknown>(RULES_KEY, DEFAULT_RULES)); }
+export function saveRules(r: RaceRules): void { set(RULES_KEY, { ...rulesOr(r) }); }
 
 // ---------------------------------------------------------------- car setup (#133)
 const SETUP_KEY = 'srgp.setup';
