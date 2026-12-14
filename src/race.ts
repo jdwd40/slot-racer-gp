@@ -3,6 +3,7 @@ import { PitTraffic, PitWait } from './pit';
 import { outOfTraffic } from './traffic';
 import { raceLength, type RaceLength, type RaceLengthId } from './raceLength';
 import { isDefaultRules, rulesOr, type RaceRules } from './raceRules';
+import { rearImpact } from './rebound';
 import { carSetup, isSetupId, DEFAULT_SETUP, type CarSetup, type SetupId } from './carSetup';
 import { DebriefCollector, type DriverDebrief } from './debrief';
 import { COAST, PEN, SERVICE_READY } from './raceConst';
@@ -1660,6 +1661,7 @@ export class Race {
     const act = this.cars.filter((c) => (c.mode === 'race' || c.mode === 'pitlane') && !outOfTraffic(c));
     for (let i = 0; i < act.length; i++) for (let j = i + 1; j < act.length; j++) {
       const a = act[i], b = act[j];
+      if (a.mode === 'off' || b.mode === 'off') continue;                   // de-slotted by an impact earlier this step (#216)
       const key = Math.min(a.idx, b.idx) * 4 + Math.max(a.idx, b.idx);
       const g = this.T.gapS(this.s(a), this.s(b));
       if (Math.abs(a.d - b.d) >= this.T.CAR_W || Math.abs(g) >= this.T.CAR_LEN + PEN.separateGap) { this.touching[key] = false; continue; }
@@ -1690,6 +1692,8 @@ export class Race {
           rear.bumpT = 0.25; front.bumpT = 0.25;
           this.emit({ type: 'bump', car: rear, other: front, power: Math.min(1, rel / 8) });
         }
+        // #216: the striking car bounces back (or, hit hard enough, de-slots): src/rebound.ts
+        if (fresh && !backing) rearImpact(this, rear, front, rel);
       }
     }
   }

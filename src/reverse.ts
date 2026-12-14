@@ -62,14 +62,15 @@ export function reverseControl(r: Race, c: Car, dt: number, input: Input): void 
 /** Forget the Brake hold and reverse gear, e.g. on pause: a resumed race never restores a reverse command. */
 export function clearReverse(r: Race): void { for (const c of r.cars) { c.revOn = false; c.revHoldT = 0; c.revLatch = false; } }
 
-/** One step of backward travel: a pit-lane car stops at the upstream end of the pit path. Backing up leaves the squeeze queue and voids the lap. */
+/** One step of backward travel: a pit-lane car stops at the upstream end of the pit path. Backing up leaves the squeeze queue; reversing voids the lap. */
 export function reverseTravel(r: Race, c: Car, s0: number, ds: number): number {
   if (c.mode === 'pitlane') {
     const room = Math.max(0, r.T.gapS(REV_PIT_MIN, s0));
     if (-ds >= room) { ds = -room; c.v = 0; }
   }
   if (ds < 0) {
-    c.lapValid = false;
+    // reversing voids the lap; a car rolling back from a rear-end rebound (#216, no reverse gear) is judged by the contact
+    if (c.revOn) c.lapValid = false;
     if (c.revMark === null) c.revMark = c.u;
     squeeze.leaveSqueeze(r, c);
   }

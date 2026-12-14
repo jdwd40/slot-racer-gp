@@ -23,7 +23,7 @@ function replay(seed: number, track: string): Replay {
   let seq0 = 0, seq1 = 0;
   for (let i = 0; i < STEPS; i++) {
     const t = i * DT;
-    // h0 runs flat out (de-slots, contact), asks for Pit every 20 s and Defer every 30 s, and collects a stop-and-go at 25 s
+    // h0 runs nearly flat out (de-slots, contact), asks for Pit every 20 s and Defer every 30 s, and collects a stop-and-go at 25 s
     if (i % 1200 === 300) r.act({ driver: 'h0', seq: ++seq0, type: 'pit' });
     if (i === 1500) { const o = car('ai-a'); for (let k = 0; k < 3; k++) r.offence(car('h0'), o, 'rear'); }
     if (i % 1800 === 900) r.act({ driver: 'h0', seq: ++seq0, type: 'defer' });
@@ -37,7 +37,10 @@ function replay(seed: number, track: string): Replay {
     const h1: Input = t >= 40 && t < 47 ? AWAY_IN
       : c1 < 4 ? { up: true, down: false } : c1 < 5 ? { up: false, down: true } : c1 < 9 ? { up: false, down: false }
       : c1 < 11.5 ? { up: false, down: true } : { up: true, down: false };
-    const inputs: Controls = { h0: { up: true, down: false }, h1 };
+    // h0 lifts for 1 s every 9 s (#216: flat out, it now bounces off the car it used to sit behind into the squeeze, and the
+    // tape stopped reaching a squeeze hold); the phase differs by track so each one still reaches every path listed below
+    const h0Up = (t + (track === 'circuit-4' ? 4 : 0)) % 9 >= 1;
+    const inputs: Controls = { h0: { up: h0Up, down: false }, h1 };
     r.update(DT, inputs);
     const ev = r.drainEvents();
     for (const e of ev) seen.add(`ev:${e.type}`);
