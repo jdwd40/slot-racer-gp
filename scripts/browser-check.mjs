@@ -408,7 +408,12 @@ function withQa(url) {
   return u.href;
 }
 
-async function open(run, { seed = SEED, fixtures = null, viewport = run.viewport, dpr = run.dpr, preset = run.preset, device = {} } = {}) {
+// #215: offline races start with stop-and-go and fuel off. The checks were written against the race with both on (fuel meter,
+// Pit cues, fuel stops, penalties), so open() starts every page with both on unless a check passes its own `rules` (null:
+// the game's own default, as a fresh player sees it)
+const RULES_ON = { stopGo: true, fuel: true };
+async function open(run, { seed = SEED, fixtures = null, rules = RULES_ON, viewport = run.viewport, dpr = run.dpr, preset = run.preset, device = {} } = {}) {
+  fixtures = { ...(rules ? { 'srgp.offlineRules': JSON.stringify(rules) } : {}), ...(fixtures ?? {}) };
   // newContext is an empty, throwaway profile; nothing here touches a real browser profile
   const context = await run.browser.newContext({ viewport, deviceScaleFactor: dpr, ...device });
   const page = await context.newPage();
@@ -419,7 +424,7 @@ async function open(run, { seed = SEED, fixtures = null, viewport = run.viewport
   await page.addInitScript(instrument, { seed });
   const load = async () => { await page.goto(withQa(run.url)); await page.waitForFunction(booted); await page.evaluate(scriptedTime); };
   await load();
-  if (fixtures) {
+  if (Object.keys(fixtures).length) {
     await page.evaluate((f) => { for (const [k, v] of Object.entries(f)) localStorage.setItem(k, v); }, fixtures);
     await page.reload();
     await page.waitForFunction(booted);
@@ -4686,7 +4691,7 @@ async function titlelayout(run, c) {
   for (const touch of [true, false]) {
     if (last) { await last.context.close(); c.ok(`${last.kind}: no page or console errors`, last.errors.length === 0, last.errors.slice(0, 5)); }
     const kind = touch ? 'Touch' : 'Mouse';
-    const s = await open(run, { viewport: { width: 360, height: 740 }, dpr: 1, device: touch ? PHONE : {}, fixtures: { 'srgp.track': TRACK, 'srgp.champ': champ } });
+    const s = await open(run, { viewport: { width: 360, height: 740 }, dpr: 1, device: touch ? PHONE : {}, rules: null, fixtures: { 'srgp.track': TRACK, 'srgp.champ': champ } });
     last = { ...s, kind };
     const { page } = s;
     await read(page, (st) => window.__game.qaOnline(st), QA_ONLINE);
