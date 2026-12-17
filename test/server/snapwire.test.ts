@@ -477,7 +477,9 @@ describe('the room server streams v2 states', () => {
     // contacts while a stop-and-go is owed, and this fixture has them, so the result itself changes, not only the version string:
     // with 11.10 in place #185's core gives a0f19fcb…c127 (old core: the pinned dfaf1764…e0be), and the envelopes differ only in
     // H1's result (offences 3 -> 12, three owed-stop time penalties: timePen 0 -> 30, owedTime 3, its time 30 s later, still P4)
-    // and H0's hitBy (2 -> 11). Ticks and the rest of the classification are unchanged.
+    // and H0's hitBy (2 -> 11). Ticks and the rest of the classification are unchanged. Rules 2026.12.1 (#216): the striking car
+    // of a rear-end now bounces back (and a hard enough hit de-slots it); this fixture's seats tailgate, so the race itself
+    // changes (16192 -> 15754 ticks; the classification is AI 2, AI 3, H1, H0 with no time penalties).
     const run = (pace: 'auto' | 'runon' = 'runon') => {
       const h = harness({}, 4242);
       const peers = [new FakePeer(), new FakePeer()];
@@ -519,9 +521,9 @@ describe('the room server streams v2 states', () => {
     expect(b).toEqual(a);
     const { env: envA, ...pinA } = a;
     expect(pinA).toEqual({
-      digest: '9010a2dfed82bca2c15562415b5c9587758abd2c74c472aa64eec46cf6990273', outcome: 'completed', ticks: 16192,
-      withoutDebrief: '9ee440d4f2894e532d0cb590e345e887c32e496ecced98d42c718b6f7d533428',
-      withoutLength: 'e409cf89b5663a2a62564bbe93dc268311590a37d2c866c6588a1af34b2aba9e',
+      digest: '761be6d7bbc379e6dc3072d32cc5be447b2b6ee1c251c40185bc003434c8093b', outcome: 'completed', ticks: 15754,
+      withoutDebrief: '63fbb42cbeb77d0db92043594759b05b12815e96b8fdefa772aa26137c2cf36a',
+      withoutLength: '27fc147f77405eccc3bb242fcde06acb3026b9cddb37a411628961d0d62a3aa2',
     });
     // #135: the same race at wall-clock pace (both finishers connected): only the finish wall time moves, and later
     const { env: envL, ...pinL } = run('auto');
@@ -529,8 +531,8 @@ describe('the room server streams v2 states', () => {
     const { finishedAt: atL, ...restL } = envL as { finishedAt: string };
     expect(restL).toEqual(restA);
     expect(Date.parse(atL)).toBeGreaterThan(Date.parse(atA));
-    expect(pinL.ticks).toBe(16192);
-    expect(pinL.digest).toBe('4f9ede34f158d1c03b2604574c0e2cb544749a1c0147dfcb79fe422f31f5b979');
+    expect(pinL.ticks).toBe(15754);
+    expect(pinL.digest).toBe('f8da94e5c4eb4974c45cd2bb6bd71456ffe2695b3b8c5bf995ad8b6b5e7f8444');
   });
 });
 

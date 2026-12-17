@@ -201,7 +201,8 @@ describe('brake-checks (#182)', () => {
     }
     const events = [...r.events];
     // pull the cars apart so the next contact is a fresh incident
-    place(rear, front.u - 12, 1, 0); front.v = 0; stepEvents(r, 2, NONE);
+    // (#216: long enough for the bump cue to re-arm, now that the follower bounces straight off instead of pushing on)
+    place(rear, front.u - 12, 1, 0); front.v = 0; stepEvents(r, 20, NONE);
     return { r, front, rear, events };
   }
 
@@ -261,7 +262,8 @@ describe('brake-checks (#182)', () => {
         r.update(DT, { [front.id]: { up: false, down: true }, [rear.id]: UP });
       }
       events = [...r.events];
-      place(rear, front.u - 12, 1, 0); front.v = 0; stepEvents(r, 2, NONE);
+      // (#216: long enough for the bump cue to re-arm, now that the follower bounces straight off instead of pushing on)
+    place(rear, front.u - 12, 1, 0); front.v = 0; stepEvents(r, 20, NONE);
     }
     expect(offences(events)).toEqual([expect.objectContaining({ car: front, other: rear, cause: 'brake', n: 3, stop: true })]);
     expect(front).toMatchObject({ sgOwed: 0, timePen: PEN.timeSeconds, offences: 0, status: 'running' });

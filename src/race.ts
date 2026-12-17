@@ -3,6 +3,7 @@ import { PitTraffic, PitWait } from './pit';
 import { outOfTraffic } from './traffic';
 import { raceLength, type RaceLength, type RaceLengthId } from './raceLength';
 import { isDefaultRules, rulesOr, type RaceRules } from './raceRules';
+import { rearImpact } from './rebound';
 import { carSetup, isSetupId, DEFAULT_SETUP, type CarSetup, type SetupId } from './carSetup';
 import { DebriefCollector, type DriverDebrief } from './debrief';
 import { COAST, PEN, SERVICE_READY } from './raceConst';
@@ -1658,6 +1659,7 @@ export class Race {
   collide(): void {
     // a car held for an away driver (#74) is out of collisions, like a de-slotted, towed or parked one
     const act = this.cars.filter((c) => (c.mode === 'race' || c.mode === 'pitlane') && !outOfTraffic(c));
+    const hits: [Car, Car, number][] = [];   // #216: fresh rear-ends, rebounded once every pair is resolved (src/rebound.ts)
     for (let i = 0; i < act.length; i++) for (let j = i + 1; j < act.length; j++) {
       const a = act[i], b = act[j];
       const key = Math.min(a.idx, b.idx) * 4 + Math.max(a.idx, b.idx);
@@ -1690,8 +1692,10 @@ export class Race {
           rear.bumpT = 0.25; front.bumpT = 0.25;
           this.emit({ type: 'bump', car: rear, other: front, power: Math.min(1, rel / 8) });
         }
+        if (fresh && !backing) hits.push([rear, front, rel]);
       }
     }
+    for (const [rear, front, rel] of hits) rearImpact(this, rear, front, rel);
   }
 
   pose(c: Car): void {

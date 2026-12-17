@@ -79,11 +79,13 @@ describe('Balanced is the race it always was', () => {
     return h.digest('hex').slice(0, 16);
   }
   const solo = (setup?: SetupId): RosterEntry[] => [{ id: 'me', control: 'human', slot: 0, ...(setup ? { setup } : {}) }, ...[1, 2, 3].map((slot) => ({ id: `ai${slot}`, control: 'ai' as const, slot, ...(setup ? { setup: 'balanced' as const } : {}) }))];
-  // pinned on the code before setups (3b00cb9) with the same harness: a Balanced race is the same race, event for event
+  // pinned on the code before setups (3b00cb9) with the same harness: a Balanced race is the same race, event for event.
+  // Re-pinned for #216 (rules race-core-2026.12.1): the rear-end rebound changes the races with contact in them (circuit-3 solo,
+  // circuit-4 two); the two AI-only races here are unchanged and keep their digests
   it.each([
     ['circuit-1', 'ai', ai4([] as SetupId[]).map(({ setup: _s, ...e }) => e), {}, '85c62e058c161846'],
-    ['circuit-3', 'solo', solo(), {}, '138a8703b64d2cce'],
-    ['circuit-4', 'two', [{ id: 'h0', control: 'human' as const, slot: 0 }, { id: 'h1', control: 'human' as const, slot: 1 }, { id: 'ai2', control: 'ai' as const, slot: 2 }, { id: 'ai3', control: 'ai' as const, slot: 3 }], { runOn: 'live' as const }, 'b2f29d2f46df5d3e'],
+    ['circuit-3', 'solo', solo(), {}, 'd5c9e8fbcc8b0439'],
+    ['circuit-4', 'two', [{ id: 'h0', control: 'human' as const, slot: 0 }, { id: 'h1', control: 'human' as const, slot: 1 }, { id: 'ai2', control: 'ai' as const, slot: 2 }, { id: 'ai3', control: 'ai' as const, slot: 3 }], { runOn: 'live' as const }, '05d868b597b5768e'],
     ['circuit-5', 'sprint', ai4([] as SetupId[]).map(({ setup: _s, ...e }) => e), { length: 'sprint' as const }, '32b0833435a64c9c'],
   ])('%s %s: the seeded digest from before setups', (track, _n, roster, extra, want) => {
     expect(digest(new Race({ track, seed: 4242, roster, ...extra }))).toBe(want);
